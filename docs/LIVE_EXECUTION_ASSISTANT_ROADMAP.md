@@ -1,5 +1,7 @@
 # Live Execution Assistant / Low-Latency Entry Alerts Roadmap
 
+> **Superseded as an active implementation plan by [Live First v1.3](LIVE_FIRST_ROADMAP.md) (2026-12-11).** Retain this document as historical design evidence. New work uses MNQ only by default, local Windows/loopback deployment, continuous completed-bar analysis including 09:25–09:30, WAIT/WATCH/READY/ENTRY VALID/INVALIDATED/NO ANALYSIS, zero to four structural targets, structural risk warnings, signed six-timeframe SNR and separate unsigned research metrics. No order actions; no fast intrabar entry alerts, remote experiments or VPS deployment authorized. The new roadmap takes precedence wherever this older plan conflicts.
+
 This document is part of the `trade-alerts` master roadmap. It defines the future alerting layer that sits on top of the existing deterministic premarket plan, Phase 9 live setup state machines, and Phase 10 VPS orchestration.
 
 ## Goal
