@@ -1338,3 +1338,7 @@ Do not rebuild features, repeat completed audits/R5/R6/R7.0, substitute historic
 controls or change liquidity/risk rules just to produce trades. Deployment is
 separate. An experiment run requires an explicit instruction under RULES.md
 section 17 after the control and candidate are concretely prepared.
+
+## Live First v1.3 — parallel data-contract foundation (proposed)
+
+See [contract implementation and validation status](docs/LIVE_FIRST_DATA_CONTRACTS.md) and [agent handoff](docs/LIVE_FIRST_DATA_CONTRACTS_HANDOFF.md). New isolated wire schema, synthetic MNQ fixtures and contract regressions are proposed for review. Existing research milestones and defaults unchanged. No phase completed; fresh baseline/full test evidence, live feed, signed SNR parity, adapter, and dashboard/replay integration remain pending. PR #22 is the separate active roadmap proposal.
