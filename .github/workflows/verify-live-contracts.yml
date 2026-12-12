@@ -1,0 +1,43 @@
+name: Verify Live First data contracts
+
+on:
+  push:
+    branches:
+      - feat/live-first-data-contracts
+    paths:
+      - 'src/live_contracts.py'
+      - 'schemas/live_first/**'
+      - 'tests/fixtures/live_first/**'
+      - 'tests/test_live_contracts.py'
+      - '.github/workflows/verify-live-contracts.yml'
+  pull_request:
+    paths:
+      - 'src/live_contracts.py'
+      - 'schemas/live_first/**'
+      - 'tests/fixtures/live_first/**'
+      - 'tests/test_live_contracts.py'
+      - '.github/workflows/verify-live-contracts.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GIT_AUTHOR_NAME: CI Fixture
+      GIT_AUTHOR_EMAIL: ci-fixture@example.invalid
+      GIT_COMMITTER_NAME: CI Fixture
+      GIT_COMMITTER_EMAIL: ci-fixture@example.invalid
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt playwright
+      - name: Focused Live First contracts
+        run: python -m pytest -q tests/test_live_contracts.py
+      - name: Full repository regression suite
+        run: python -m pytest -q
