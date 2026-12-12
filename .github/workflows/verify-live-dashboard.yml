@@ -1,0 +1,34 @@
+name: Verify Live Dashboard
+on:
+  push:
+    branches: [feat/live-first-dashboard]
+  pull_request:
+    paths: ['dashboard/**', '.github/workflows/verify-live-dashboard.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  fixture-ui:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: python -m dashboard.export_fixtures
+      - run: npm install --no-audit --no-fund
+        working-directory: dashboard
+      - run: npm run build
+        working-directory: dashboard
+      - run: npx playwright install --with-deps chromium
+        working-directory: dashboard
+      - run: npm test
+        working-directory: dashboard
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dashboard-screenshots
+          path: dashboard/screenshots/
