@@ -1,6 +1,6 @@
 # MNQ Live First — Data contract v1.0.0
 
-Status: proposed implementation on feat/live-first-data-contracts; not yet merged or certified.
+Status: contract regression verified on feat/live-first-data-contracts, [PR #23](https://github.com/jenozu/trade-alerts/pull/23); not merged or live-certified.
 Product spec Live First v1.3 and wire schema v1.0.0 are separate versions.
 
 ## Architecture assessment
@@ -145,8 +145,9 @@ and ranking remain planner authority, no fixed target spacing. A valid entry
 requires nonempty completed checklist, entry/stop and invalidation criteria.
 No forced scenario if context is unavailable. No mandatory targets.
 Setup states exactly WAIT, WATCH, READY, ENTRY VALID, INVALIDATED, NO ANALYSIS.
-Only ENTRY VALID is cross-checked against a matching scenario and safety gate;
-other state transitions are the engine owner's responsibility. Momentum
+ENTRY VALID is cross-checked against a matching scenario and safety gate;
+stale/degraded/unknown feed rejects WATCH/READY/ENTRY VALID for both aggregate
+and scenario states. Other state transitions are the engine owner's responsibility. Momentum
 weakening and target reached are observations, not setup states.
 Legacy ENTRY_VALID must map explicitly to wire ENTRY VALID; no automatic
 mapping of other intermediate states yet. ENTRY VALID is not execution.
@@ -199,7 +200,7 @@ practice/manual_actual. Kinds and details:
 Sequence validator: one session and one contract namespace, unique IDs,
 increasing sequence and nondecreasing publication/availability timestamps.
 Event occurred_at may be out of order if late receipt is explicitly recorded.
-Related event must precede current event. Persist immutable snapshot/event bytes,
+Related event and coach evidence_event_ids must precede current event. Persist immutable snapshot/event bytes,
 not mutable latest pointers; latest may be a separate atomic projection.
 Revision appends a new ID, same as_of, revision+1, supersedes prior known
 version; no forks. This first contract supports revisions only at latest
@@ -255,7 +256,10 @@ provisional/READY, warmup/missing, revision/restart and recording associations.
 
 A separate adapter must map legacy output to new contract; do not relabel
 legacy market_state schema_version 1.0.0 as mnq-live. Legacy exports unchanged.
-Consumers check both type and version; breaking changes require major version,
+Consumers check both type and version. For a real live consumer, call
+validate_snapshot(state, expected_namespace="projectx", expected_analysis_origin="engine_recorded").
+Use expected_namespace="synthetic" in fixtures; do not route synthetic snapshots
+to real alerts or recordings. Breaking changes require major version,
 additive changes require reviewed minor version and explicit validator support.
 Strict unknown-field rejection means no silent minor-version downgrade.
 On ContractError: reject payload, preserve last good immutable record but mark
@@ -301,9 +305,33 @@ completed-bar freshness threshold contract. No phase declared complete.
 
 ## Verification status
 
-Repository read through GitHub connector; local clone failed DNS resolution.
-Fresh baseline and full existing pytest suite not run in this environment at
-authoring. Added focused pytest regression file; execution status must be
-reported separately with actual test evidence. No live/provider/Pine/strategy
-validation, deployment, experiments or historical results changed. A successful
-contract test only establishes serialization and invariants, not strategy edge.
+Code checkpoint tested: 72c903061e7937a41c3ca7dc8104f7cc0b0f29b8.
+[Successful GitHub Actions run](https://github.com/jenozu/trade-alerts/actions/runs/48932808503),
+job 150498948151, Python 3.12 Ubuntu hosted runner, 2026-12-12 UTC
+(2026-12-11 ET). A test-only workflow
+.github/workflows/verify-live-contracts.yml was added to overcome the local
+checkout restriction, using the repository's existing test setup conventions.
+No experiments, secrets, external live data, deployment or order actions.
+
+- Focused `python -m pytest -q tests/test_live_contracts.py`: **57 passed in 11.84s**.
+- Full `python -m pytest -q`: **924 passed, 968 warnings in 38.52s**.
+- Earlier checkpoint f194e2c27f9d9760296bd8162fdfe77b3ac25f35:
+  53 focused passed, 920 full passed; superseded by above.
+- Synthetic coverage: all 15 behavior cases and 7 checkpoints/case validated,
+  adverse input cases checked, and one-case six-timeframe export/readback,
+  manifest, recording and integrity JSON validated. Full 15-case file export
+  was not independently executed; the cases themselves were exercised.
+- Warnings: NumPy timedelta deprecation, pandas incompatible datetime dtype
+  FutureWarning and DataFrame fragmentation PerformanceWarning in existing
+  code/tests. No new live_contracts.py/test_live_contracts.py warning sites
+  identified. Existing warning remediation is separate; no warning suppression.
+- Repository read through GitHub connector; local clone failed DNS resolution.
+  A fresh pre-change baseline could not be executed, and Windows-specific
+  environment/smoke tests remain pending. Full post-change suite passed on CI.
+- No live/provider/Pine/strategy-output parity validation, no historical
+  experiment reruns, no archival changes. Manual state examples are not
+  golden strategy outputs. Full roadmap phases remain incomplete.
+- Documentation-only status commit follows the tested code checkpoint; the
+  runtime source, schema, fixtures, tests and workflow are unchanged.
+
+PR #23 is a draft for user review. Do not merge automatically.
