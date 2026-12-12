@@ -1338,3 +1338,7 @@ Do not rebuild features, repeat completed audits/R5/R6/R7.0, substitute historic
 controls or change liquidity/risk rules just to produce trades. Deployment is
 separate. An experiment run requires an explicit instruction under RULES.md
 section 17 after the control and candidate are concretely prepared.
+
+## Live First v1.3 — parallel data-contract foundation (proposed)
+
+See [contract implementation and validation status](docs/LIVE_FIRST_DATA_CONTRACTS.md) and [agent handoff](docs/LIVE_FIRST_DATA_CONTRACTS_HANDOFF.md). New isolated wire schema, synthetic MNQ fixtures and contract regressions implemented in [draft PR #23](https://github.com/jenozu/trade-alerts/pull/23). Verified code checkpoint 72c903061e7937a41c3ca7dc8104f7cc0b0f29b8: 57 focused and 924 full tests passed (968 warnings), [CI run](https://github.com/jenozu/trade-alerts/actions/runs/48932808503). Existing research milestones and defaults unchanged. No phase completed; fresh pre-change baseline and Windows tests, live feed, signed SNR parity, adapter, and dashboard/replay integration remain pending. PR #22 is the separate active roadmap proposal.
