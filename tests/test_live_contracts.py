@@ -180,3 +180,58 @@ def test_bad_candle_and_incomplete_visibility():
     c["high"]=c["low"]-.25
     with pytest.raises(ContractError):
         validate_candle(c)
+
+
+def test_same_contract_projectx_history_and_live_are_compatible():
+    i=instrument()
+    i.update(contract_id="CON.F.US.MNQ.Z26",data_source="projectx_live",metadata_verified=True)
+    old={**i,"data_source":"projectx_history"}
+    a=candle(DAY,80000,80004,inst=old)
+    b=candle(DAY+timedelta(minutes=1),80004,80008,inst=i)
+    assert validate_candle_series([a,b],i,"1m")==[]
+    b["instrument"]["contract_id"]="CON.F.US.MNQ.H27"
+    with pytest.raises(ContractError):
+        validate_candle_series([a,b],i,"1m")
+
+
+def test_consumer_mode_guard_and_iterator_replay(sample):
+    s=sample[1][-1]
+    assert validate_snapshot(s,expected_namespace="synthetic",expected_analysis_origin="manual_example")==s
+    with pytest.raises(ContractError):
+        validate_snapshot(s,expected_namespace="projectx",expected_analysis_origin="engine_recorded")
+    assert snapshots_visible_at(iter(sample[1]),s["analysis_at_utc"])==sample[1]
+
+
+def test_stale_completed_bar_and_stale_scenario_gate(sample):
+    s=deepcopy(sample[2]["stale_snapshot"])
+    s["feed"]["freshness"]="fresh"
+    with pytest.raises(ContractError):
+        validate_snapshot(s)
+    s=deepcopy(sample[1][-1])
+    s["feed"]["freshness"]="stale"
+    s["setup_state"]="WAIT"
+    s["preferred_scenario"]["state"]="READY"
+    with pytest.raises(ContractError):
+        validate_snapshot(s)
+
+
+def test_generator_export_roundtrip(tmp_path,monkeypatch):
+    from tests.fixtures.live_first import generate as fixtures
+    monkeypatch.setattr(fixtures,"CASES",{"bullish_continuation":CASES["bullish_continuation"]})
+    fixtures.generate(tmp_path)
+    manifest=json.loads((tmp_path/"manifest.json").read_text(encoding="utf-8"))
+    assert manifest["source"]=="SYNTHETIC ONLY"
+    assert manifest["schema_version"]=="1.0.0"
+    folder=tmp_path/"bullish_continuation"
+    snaps=json.loads((folder/"snapshots.json").read_text(encoding="utf-8"))
+    validate_snapshot_sequence(snaps)
+    for tf in TIMEFRAMES:
+        rows=[json.loads(line) for line in (folder/(tf+".jsonl")).read_text(encoding="utf-8").splitlines()]
+        validate_candle_series(rows,instrument(),tf)
+        assert len(rows)>=30
+    assert len(snaps)==7
+    assert manifest["cases"]["bullish_continuation"]["snapshot_count"]==7
+    events=json.loads((tmp_path/"recording_events.json").read_text(encoding="utf-8"))
+    validate_event_sequence(events,instrument())
+    integrity=json.loads((tmp_path/"integrity_cases.json").read_text(encoding="utf-8"))
+    validate_snapshot(integrity["provisional_snapshot"])

@@ -335,7 +335,7 @@ def validate_drawing(value, instrument, as_of):
     return detached(value)
 
 
-def validate_snapshot(value):
+def validate_snapshot(value, *, expected_namespace=None, expected_analysis_origin=None):
     p = "snapshot"
     object_fields(value, ("contract_type","schema_version","snapshot_id","session_id","sequence",
                           "revision","supersedes_id","as_of_utc","analysis_at_utc","session_et",
@@ -365,6 +365,8 @@ def validate_snapshot(value):
     require(se["trading_date"] == expected_day,p,"incorrect trading date")
     enum(se["phase"],("premarket","rth","overnight","other"),p)
     instrument = validate_instrument(value["instrument"])
+    if expected_namespace is not None:
+        require(source_namespace(instrument) == expected_namespace,p,"unexpected consumer source namespace")
     feed = validate_feed(value["feed"],cutoff)
     for k, completed in (("last_completed_candle",True),("provisional_candle",False)):
         c = value[k]
@@ -415,6 +417,8 @@ def validate_snapshot(value):
             if c["status"] == "completed":
                 require(c["evidence_id"] in lookup and lookup[c["evidence_id"]]["completed"],p,
                         "confirmation requires completed evidence")
+        if feed["freshness"] != "fresh":
+            require(s["state"] in ("WAIT","NO ANALYSIS","INVALIDATED"),p,"unsafe stale scenario")
         if s["state"] == "ENTRY VALID":
             require(feed["freshness"] == "fresh" and a is not None and feed["max_completed_age_seconds"] is not None and
                     (instrument["metadata_verified"] or instrument["data_source"] == "synthetic"),p,
@@ -435,6 +439,8 @@ def validate_snapshot(value):
     prov = value["provenance"]
     object_fields(prov,("analysis_origin","strategy_version","config_version","dataset_id"),p)
     enum(prov["analysis_origin"],("manual_example","engine_recorded","engine_reconstructed"),p)
+    if expected_analysis_origin is not None:
+        require(prov["analysis_origin"] == expected_analysis_origin,p,"unexpected consumer analysis origin")
     for k in ("strategy_version","config_version","dataset_id"):
         string(prov[k],p)
     require((prov["analysis_origin"] != "manual_example") or instrument["data_source"] == "synthetic",p,
@@ -452,6 +458,7 @@ def validate_snapshot_sequence(values):
         require(sid not in seen,"sequence","duplicate snapshot ID")
         if previous is not None:
             require(current["session_id"] == previous["session_id"] and
+                    current["session_et"]["trading_date"] == previous["session_et"]["trading_date"] and
                     same_metadata(current["instrument"], previous["instrument"]), "sequence",
                     "session/contract changed")
             require(current["sequence"] > previous["sequence"] and
@@ -471,6 +478,7 @@ def validate_snapshot_sequence(values):
 
 def snapshots_visible_at(values, cursor_utc):
     """Original publication order, not newest revision at a historical cutoff."""
+    values = list(values)
     validate_snapshot_sequence(values)
     cursor = utc(cursor_utc,"cursor")
     return [detached(v) for v in values if utc(v["analysis_at_utc"],"snapshot") <= cursor]
@@ -583,5 +591,7 @@ def validate_event_sequence(events, instrument):
                     and utc(e["available_at_utc"],"events") >= utc(previous["available_at_utc"],"events"),
                     "events","nonmonotonic publication")
         require(e["related_event_id"] is None or e["related_event_id"] in seen,"events","future/missing reference")
+        if e["kind"] == "coach_review":
+            require(set(e["details"]["evidence_event_ids"]) <= seen,"events","future/missing coaching evidence")
         seen.add(e["event_id"])
         previous = e
