@@ -1,0 +1,234 @@
+from datetime import datetime, timedelta, timezone
+import json
+
+import pytest
+
+from src.live_projectx import (active_instrument, CandleStore, ConnectionManager,
+    FeedError, MarketHub, ReadOnlyREST, RS, MINUTE, iso)
+from src.projectx_client import ProjectXHTTPError
+
+T = datetime(2026, 12, 10, 14, 30, tzinfo=timezone.utc)
+CID = "CON.F.US.MNQ.Z26"
+ROW = dict(id=CID, name="MNQZ26", symbolId="F.US.MNQ", activeContract=True,
+           tickSize=.25, tickValue=.5)
+
+
+def bar(t, c=100.25):
+    return dict(t=iso(t), o=100, h=101, l=99, c=c, v=10)
+
+
+def trade(t, p=100, v=1, cid=CID):
+    return "GatewayTrade", [cid, dict(symbolId="F.US.MNQ", timestamp=iso(t),
+                                    price=p, volume=v, type=0)], t + timedelta(seconds=1)
+
+
+def quote(t):
+    return "GatewayQuote", [CID, dict(symbol="F.US.MNQ", timestamp=iso(t),
+                                    lastPrice=100, bestBid=99.75, bestAsk=100.25)], t
+
+
+def store():
+    return CandleStore(active_instrument([ROW]))
+
+
+def test_exact_contract():
+    assert active_instrument([ROW, dict(ROW, id="CON.F.US.ENQ.Z26", symbolId="F.US.ENQ")])["contract_id"] == CID
+    for rows in ([], [dict(ROW, activeContract=False)], [ROW, ROW],
+                 [dict(ROW, tickValue=5)], [dict(ROW, name="MNQH27")]):
+        with pytest.raises(FeedError):
+            active_instrument(rows)
+
+
+def test_out_of_order_and_duplicates():
+    s = store()
+    for second, p in ((20, 102), (5, 99), (30, 101), (20, 102)):
+        target, args, _ = trade(T + timedelta(seconds=second), p)
+        s.ingest(target, args, T + timedelta(seconds=31))
+    preview = s.provisional(T + timedelta(seconds=32))
+    assert (preview["open"], preview["high"], preview["low"], preview["close"]) == (99, 102, 99, 101)
+    assert preview["volume"] is None and not preview["completed"]
+    assert s.duplicates == 1 and s.ambiguous
+    assert s.provisional(T + MINUTE) is None
+    assert s.completed(T + MINUTE) == []
+
+
+def test_quote_no_candle_and_wrong_contract():
+    s = store()
+    s.ingest(*quote(T))
+    s.ingest(*trade(T, cid="CON.F.US.MNQ.H27"))
+    assert s.quote == (100, 99.75, 100.25)
+    assert s.provisional(T + timedelta(seconds=2)) is None
+    assert s.mismatches == 1
+
+
+def test_rest_authority_and_visibility():
+    s = store()
+    s.ingest(*trade(T, 102))
+    receipt = T + MINUTE + timedelta(seconds=2)
+    s.reconcile([bar(T), bar(T)], start=T, end=T+MINUTE, received=receipt)
+    assert s.completed(receipt-timedelta(seconds=1)) == []
+    b = s.completed(receipt)[0]
+    assert b["completed"] and b["volume"] == 10 and b["close"] == 100.25
+    s.reconcile([bar(T)], start=T, end=T+MINUTE, received=receipt+MINUTE)
+    assert s.completed(receipt+MINUTE)[0] == b
+    with pytest.raises(FeedError, match="completed_prefix_changed"):
+        s.reconcile([bar(T, 100.5)], start=T, end=T+MINUTE, received=receipt+MINUTE)
+    assert s.completed(receipt+MINUTE)[0] == b
+
+
+def test_gap_and_stale():
+    s = store()
+    t = T+3*MINUTE
+    s.reconcile([bar(T), bar(T+2*MINUTE)], start=T, end=t, received=t)
+    s.ingest(*trade(t))
+    args = dict(connection="connected", max_receipt_age=15, max_completed_age=90, minimum_bars=1)
+    assert s.health(t+timedelta(seconds=2), **args)["freshness"] == "degraded"
+    s.known_closed_gaps.add((iso(T+MINUTE), iso(T+2*MINUTE)))
+    assert s.health(t+timedelta(seconds=2), **args)["freshness"] == "fresh"
+    assert s.health(t+timedelta(seconds=30), **args)["freshness"] == "stale"
+    with pytest.raises(FeedError, match="completed_prefix_changed"):
+        s.reconcile([bar(T+MINUTE)], start=T, end=t, received=t+MINUTE)
+
+
+def test_future_trade_rejected():
+    s = store()
+    target, args, _ = trade(T+MINUTE)
+    with pytest.raises(FeedError, match="future_event"):
+        s.ingest(target, args, T)
+
+
+class FakeREST:
+    def __init__(self):
+        self.token = "mock-token"
+        self.invalidations = 0
+        self.row = ROW
+    def search_contracts(self, **kw):
+        return [self.row]
+    def authenticate(self):
+        return self.token
+    def invalidate(self):
+        self.invalidations += 1
+        self.token = "mock-new-token"
+    def retrieve_bars(self, **kw):
+        return [bar(T-MINUTE)]
+
+
+class FakeHub:
+    def __init__(self, token):
+        self.token = token
+        self.subscribed = []
+        self.closed = False
+        self.event = None
+    def subscribe(self, cid):
+        self.subscribed.append(cid)
+    def close(self):
+        self.closed = True
+    def poll(self):
+        if isinstance(self.event, Exception):
+            raise self.event
+        return self.event
+
+
+@pytest.mark.parametrize("error,invalidations", [("market_data_replaced",0),("hub_logout",1),
+                                                ("hub_rate_limited",0)])
+def test_recovery(error, invalidations):
+    rest = FakeREST()
+    elapsed = [0]
+    m = ConnectionManager(rest, hub_factory=FakeHub, clock=lambda:T,
+                          monotonic=lambda:elapsed[0], minimum_bars=1)
+    m.step()
+    old = m.hub
+    assert old.subscribed == [CID]
+    old.event = FeedError(error)
+    m.step()
+    assert old.closed and rest.invalidations == invalidations
+    assert m.view()["feed"]["freshness"] != "fresh"
+    elapsed[0] = 1
+    m.step()
+    assert m.hub is None
+    elapsed[0] = 61
+    m.step()
+    assert m.hub is not old and m.hub.subscribed == [CID]
+    assert "mock-token" not in json.dumps(m.diagnostics())
+
+
+def test_rollover_isolates_old_store():
+    rest = FakeREST()
+    elapsed = [0]
+    m = ConnectionManager(rest, hub_factory=FakeHub, clock=lambda:T,
+                          monotonic=lambda:elapsed[0], minimum_bars=1)
+    m.step()
+    old = m.store
+    rest.row = dict(ROW, id="CON.F.US.MNQ.H27", name="MNQH27")
+    elapsed[0] = 301
+    m.step()
+    assert m.generation == 2 and m.store is not old
+    assert all(c["instrument"]["contract_id"] == rest.row["id"] for c in m.view()["completed"])
+
+
+def test_token_refresh_and_throttle():
+    elapsed = [0]
+    calls = []
+    def request(endpoint, payload, **kw):
+        calls.append(endpoint)
+        return dict(success=True, errorCode=0, token="mock", newToken="mock2")
+    client = ReadOnlyREST(username="synthetic", api_key="not-real", live=False,
+        requester=request, monotonic=lambda:elapsed[0],
+        sleep_func=lambda n:elapsed.__setitem__(0, elapsed[0]+n))
+    assert client.authenticate() == client.authenticate() == "mock"
+    elapsed[0] = 23*3600
+    assert client.authenticate() == "mock2"
+    assert calls == ["/api/Auth/loginKey", "/api/Auth/validate"]
+    with pytest.raises(FeedError, match="endpoint_denied"):
+        client._post("/api/Account/search", {})
+
+
+def test_rest_429_sanitized():
+    elapsed = [0]
+    def request(*a, **kw):
+        raise ProjectXHTTPError("secret token", status_code=429)
+    c = ReadOnlyREST(username="mock", api_key="mock", live=False, requester=request,
+        monotonic=lambda:elapsed[0], sleep_func=lambda n:elapsed.__setitem__(0, elapsed[0]+n))
+    with pytest.raises(ProjectXHTTPError, match="rest_http_error"):
+        c._post("/api/Contract/search", {})
+    assert c._next_request == 60
+
+
+class Socket:
+    def __init__(self, frames):
+        self.frames = iter(frames)
+        self.sent = []
+        self.closed = False
+    def send(self, raw):
+        self.sent.append(json.loads(raw[:-1]))
+    def recv(self):
+        return next(self.frames)
+    def close(self, **kw):
+        self.closed = True
+
+
+def wire(*frames):
+    return "".join(json.dumps(f)+RS for f in frames)
+
+
+def test_wire_protocol_and_events():
+    sock = Socket([wire({}, {"type":3,"invocationId":"1","result":0}),
+                   wire({"type":3,"invocationId":"2"}),
+                   wire({"type":1,"target":"GatewayTrade","arguments":[CID,{}]}),
+                   wire({"type":1,"target":"GatewayMarketDataReplaced","arguments":[]})])
+    hub = MarketHub("mock", connector=lambda url, **kw:sock)
+    hub.subscribe(CID)
+    assert [f.get("target") for f in sock.sent[1:]] == ["SubscribeContractQuotes","SubscribeContractTrades"]
+    assert hub.poll()[:2] == ("GatewayTrade",[CID,{}])
+    with pytest.raises(FeedError, match="market_data_replaced"):
+        hub.poll()
+    hub.close()
+    assert sock.closed
+
+
+def test_subscribe_result_replaced():
+    sock = Socket([wire({}),wire({"type":3,"invocationId":"1","result":4})])
+    hub = MarketHub("mock", connector=lambda url, **kw:sock)
+    with pytest.raises(FeedError, match="market_data_replaced"):
+        hub.subscribe(CID)
+    hub.close()
