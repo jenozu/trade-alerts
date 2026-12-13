@@ -108,7 +108,7 @@ class Orchestrator:
         self.strategy=load_strategy_config(); self.sessions=load_sessions_config()
         self.engine=None; self.key=None; self.prefix=[]; self.last_cutoff=None
         self.run=uuid4().hex; self.epoch=0; self.failed=False; self.was_blocked=False
-        self.last_preview=None; self.last_feed=None
+        self.last_preview=None; self.last_feed=None; self.last_error=None
         self.processed=0
     def block(self, reason):
         self.was_blocked=True
@@ -124,7 +124,7 @@ class Orchestrator:
         A batch received late is never backdated. Intermediate late prefixes
         are not published as fresh trading opportunities.
         """
-        started=monotonic()
+        started=monotonic(); self.last_error=None
         try:
             if not view:
                 self.block("awaiting_instrument"); return
@@ -187,6 +187,7 @@ class Orchestrator:
                 connection="connected" if ready and final else "disconnected"
                 s=self.engine.update(part,as_of_utc=at.isoformat(),connection=connection,
                     provisional=p,signed_snr=snr['completed'],snr_instrument=inst,
+                    analysis_at_utc=max(at,datetime.now(UTC)).isoformat(),
                     publication_clock=lambda:max(at,datetime.now(UTC)).isoformat())
                 if s['feed']['freshness']!='fresh': snr['provisional']={k:None for k in TIMEFRAMES}
                 s=validate_snapshot(s,expected_namespace=source_namespace(inst),
@@ -207,6 +208,7 @@ class Orchestrator:
             self.prefix=list(rows); self.last_preview=deepcopy(preview)
         except Exception as exc:
             # Do not expose provider exceptions, raw events, or stale signals.
+            self.last_error=str(exc) if self.mode!="live" else type(exc).__name__
             self.block("input_or_analysis_rejected:"+type(exc).__name__)
     def close(self):
         self.block("stopped")

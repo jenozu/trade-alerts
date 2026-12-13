@@ -7,7 +7,7 @@ from src.live_projectx import ConnectionManager, FeedError
 UTC=timezone.utc
 ET=ZoneInfo("America/New_York")
 M=timedelta(minutes=1)
-START=datetime(2026,12,1,18,tzinfo=ET).astimezone(UTC)
+START=datetime(2026,12,6,18,tzinfo=ET).astimezone(UTC)
 FIRST=datetime(2026,12,10,9,24,tzinfo=ET).astimezone(UTC)
 CID="CON.F.US.MNQ.Z26"
 

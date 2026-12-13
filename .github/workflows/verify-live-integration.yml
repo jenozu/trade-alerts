@@ -31,7 +31,7 @@ jobs:
           node-version: '22'
       - run: python -m pip install -r requirements.txt -r requirements-live-integration.txt playwright
       - name: Focused integrated runtime and resource measurements
-        run: /usr/bin/time -v python -m pytest -q tests/test_live_first_runtime.py --junitxml=integration-tests.xml
+        run: /usr/bin/time -v python -m pytest -q -s tests/test_live_first_runtime.py --junitxml=integration-tests.xml
       - name: Full regression suite
         run: python -m pytest -q --junitxml=integration-full.xml
       - run: python -m dashboard.export_fixtures

@@ -20,7 +20,7 @@ def test_runtime_session():
         start=time.perf_counter()
         runtime.consume(source.view())
         v=runtime.publication.get()
-        assert v.get("bundle"), v
+        assert v.get("bundle"), (v,runtime.last_error)
         b=v["bundle"]; s=b["snapshot"]
         validate_snapshot(s,expected_namespace="synthetic",expected_analysis_origin="engine_reconstructed")
         assert s["feed"]["freshness"]=="fresh", s["warnings"]
@@ -47,7 +47,7 @@ def test_runtime_session():
         # step() above already advanced; use the current view once.
         start=time.perf_counter(); runtime.consume(source.view())
         v=runtime.publication.get()
-        assert v.get("bundle"),v
+        assert v.get("bundle"),(v,runtime.last_error)
         s=v["bundle"]["snapshot"]
         assert s["feed"]["freshness"]=="fresh",s["warnings"]
         assert all(s["timeframes"][tf]["snr"]["value"] is not None for tf in TIMEFRAMES)
@@ -67,7 +67,7 @@ def test_runtime_session():
     source.step(); source.step()
     runtime.consume(source.view())
     v=runtime.publication.get()
-    assert v.get("bundle"),v
+    assert v.get("bundle"),(v,runtime.last_error)
     assert v["bundle"]["snapshot"]["provenance"]["dataset_id"]!=old
     wrong=source.view(); wrong["completed"]=deepcopy(wrong["completed"])
     wrong["completed"][-1]["instrument"]["contract_id"]="SYNTH:MNQ:2027-03"
@@ -77,6 +77,8 @@ def test_runtime_session():
     assert runtime.publication.get()["status"]=="stopped"
     if os.environ.get("INTEGRATION_EVIDENCE"):
         Path(os.environ["INTEGRATION_EVIDENCE"]).write_text(json.dumps(evidence,indent=2))
+        for e in evidence:
+            print("INTEGRATION_TRACE",json.dumps(dict(as_of=e["as_of"],state=e["state"],scenario_states=[p["state"] if p else None for p in e["scenarios"]],snr=e["snr"],seconds=round(e["processing_seconds"],3))))
 
 def test_mock_connectivity_rest_authority_and_recovery():
     source=Mock()
@@ -89,7 +91,7 @@ def test_mock_connectivity_rest_authority_and_recovery():
         runtime=Orchestrator("mock",approved_gaps=source.gaps)
         runtime.consume(v)
         state=runtime.publication.get()
-        assert state.get("bundle"),state
+        assert state.get("bundle"),(state,runtime.last_error)
         assert state["mode"]=="mock"
         source.interrupted=True; source.step()
         runtime.consume(source.view())
