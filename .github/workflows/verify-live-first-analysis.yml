@@ -1,0 +1,45 @@
+name: Verify Live First analysis engine
+
+on:
+  push:
+    branches: [feat/live-first-analysis-engine]
+  pull_request:
+    paths:
+      - src/live_first_analysis.py
+      - tests/test_live_first_analysis.py
+      - .github/workflows/verify-live-first-analysis.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  synthetic-and-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GIT_AUTHOR_NAME: CI Test
+      GIT_AUTHOR_EMAIL: ci@example.invalid
+      GIT_COMMITTER_NAME: CI Test
+      GIT_COMMITTER_EMAIL: ci@example.invalid
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt playwright
+      - name: Focused synthetic engine verification
+        run: |
+          mkdir -p analysis-evidence
+          LIVE_FIRST_EXAMPLE_DIR=analysis-evidence python -m pytest -q tests/test_live_first_analysis.py --junitxml=analysis-evidence/focused.xml
+      - name: Legacy and full regression suite
+        if: always()
+        run: |
+          mkdir -p analysis-evidence
+          python -m pytest -q --junitxml=analysis-evidence/regression.xml
+      - name: Upload engine-generated snapshots and test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-first-analysis-evidence
+          path: analysis-evidence/
