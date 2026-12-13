@@ -135,6 +135,15 @@ def _objective_timeframe(source):
         return "1m"
     return None
 
+def _scenario_key(session, candidate, cutoff):
+    # Legacy hash includes calendar day; shared stream uses the 18:00 trading day.
+    # Use its thesis hash without the calendar-date prefix to avoid midnight churn.
+    # Normalize to the session's trading date before computing the legacy hash.
+    t = utc(cutoff, "scenario").astimezone(ET)
+    trading = t.date() + timedelta(days=t.hour >= 18)
+    canonical = pd.Timestamp(trading, tz=ET).isoformat()
+    return "scenario:" + digest([session, scenario_id(candidate, canonical, "MNQ")])[:24]
+
 def _phase(local, config):
     # Use the configured session boundaries rather than infer entry eligibility.
     t = local.strftime("%H:%M")
@@ -296,6 +305,7 @@ class ContinuousAnalysis:
         if feed["freshness"] != "fresh":
             for tf in TIMEFRAMES:
                 slots[tf]["snr"] = unavailable_snr(tf)
+        state["warnings"] = list(dict.fromkeys(state["warnings"]))
         validated = validate_snapshot(state)
         # Commit all mutable state only after contract validation.
         self._history.append(canonical_bytes(validated))
@@ -313,14 +323,14 @@ class ContinuousAnalysis:
         local = utc(cutoff,"engine").astimezone(ET)
         row = data.iloc[-1]
         wire["setup_state"] = "WAIT"
-        wire["htf_context"] = legacy["bias"].get("htf_bias")
+        wire["htf_context"] = legacy["bias"].get("htf_bias") if legacy["bias"].get("htf_bias_known_count",1) else None
         # Signed SNR is descriptive; no signed calculation or CHoCH bias flip here.
         reading = wire["timeframes"]["1m"]["snr"]
         if (reading["availability"] == "available" and reading["completed"] and
                 utc(reading["candle_utc"],"SNR")==utc(stamp,"engine")):
             wire["ltf_momentum"] = reading["direction"]
         if wire["htf_context"] in ("bullish", "bearish") and wire["ltf_momentum"] in ("bullish", "bearish"):
-            wire["alignment"] = "aligned" if wire["htf_context"] == wire["ltf_momentum"] else "opposed"
+            wire["alignment"] = "aligned" if wire["htf_context"] == wire["ltf_momentum"] else "disagreement"
         def add_obs(kind, desc, observed, available, key):
             item = _evidence(kind, desc, observed, available, key)
             if not any(o["id"] == item["id"] for o in observations):
@@ -376,7 +386,9 @@ class ContinuousAnalysis:
         wire["levels"] = levels
         pools = []
         for p in build_liquidity_registry(data,self.strategy).to_dict("records"):
-            tf = p["timeframe"] if p["timeframe"] in (*TIMEFRAMES,"1d","session") else "session"
+            tf = p["timeframe"]
+            if tf not in (*TIMEFRAMES,"1d","session"):
+                continue
             level = _level("pool:"+p["pool_id"],"liquidity",p["source"],tf,p["level"],p["level"],
                            "legacy.liquidity_registry",p["state"],known(p["created_at"]))
             if level:
@@ -435,7 +447,7 @@ class ContinuousAnalysis:
             candidate = plan[key]
             if candidate is None:
                 continue
-            sid = "scenario:"+digest([wire["session_id"],scenario_id(candidate,cutoff,"MNQ")])[:24]
+            sid = _scenario_key(wire["session_id"],candidate,cutoff)
             current[role] = sid
             if sid not in records:
                 record,_ = arm_scenario(candidate,legacy)
@@ -470,8 +482,7 @@ class ContinuousAnalysis:
             raw = item["record"]["current_state"]
             state = STATE_MAP[raw]
             present = plan["preferred" if role=="preferred" else "alternate"]
-            qualified = present is not None and sid == "scenario:"+digest(
-                [wire["session_id"],scenario_id(present,cutoff,"MNQ")])[:24]
+            qualified = present is not None and sid == _scenario_key(wire["session_id"],present,cutoff)
             if not qualified and state != "INVALIDATED":
                 state = "WAIT"
             family = candidate["setup"]["family"]
