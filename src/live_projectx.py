@@ -66,7 +66,7 @@ def active_instrument(rows):
         if r.get("symbolId") != "F.US.MNQ" or r.get("activeContract") is not True:
             continue
         match = re.fullmatch(r"CON\.F\.US\.MNQ\.([HMUZ]\d{1,2})", str(r.get("id")))
-        if not match or r.get("name") != "MNQ" + match.group(1):
+        if not match or r.get("name") not in ("MNQ" + match.group(1), "MNQ" + match.group(1)[0] + match.group(1)[-1]):
             raise FeedError("invalid_active_contract")
         if r.get("tickSize") != .25 or r.get("tickValue") != .5:
             raise FeedError("invalid_contract_metadata")
@@ -270,9 +270,12 @@ class CandleStore:
         self.correction = False
         self.ambiguous = False
         self.duplicates = self.late = self.mismatches = 0
+        self.preview_checks = self.preview_differences = 0
+        self.closed_previews = {}
 
     def clear_stream(self):
         self.trades.clear()
+        self.closed_previews.clear()
         self.preview_start = None
         self.last_trade = self.last_quote = self.last_event = None
         self.last_trade_time = self.last_quote_time = None
@@ -312,6 +315,7 @@ class CandleStore:
             self.late += 1
             return
         if self.preview_start != start:
+            self._seal_preview(received)
             self.trades.clear()
             self.preview_start = start
             self.ambiguous = False
@@ -329,6 +333,17 @@ class CandleStore:
             self.last_trade_time, self.last_trade = t, received
         self.last_event = max(filter(None, (self.last_event, received)))
 
+    def _seal_preview(self, as_of):
+        if self.preview_start is None or self.preview_start + MINUTE > as_of or not self.trades:
+            return
+        if self.preview_start in self.bars or self.preview_start in self.closed_previews:
+            return
+        ordered = sorted(self.trades, key=lambda k: (k[0], self.trades[k]))
+        prices = [k[1] for k in ordered]
+        self.closed_previews[self.preview_start] = (prices[0], max(prices), min(prices), prices[-1])
+        if len(self.closed_previews) > 60:
+            del self.closed_previews[min(self.closed_previews)]
+
     def provisional(self, as_of):
         if self.preview_start != minute(as_of):
             return None
@@ -345,6 +360,12 @@ class CandleStore:
     def reconcile(self, rows, *, start, end, received):
         if not rows:
             return
+        for raw in rows:
+            stamp(raw["t"])  # reject naive provider timestamps before pandas coercion
+            for field in ("o", "h", "l", "c"):
+                price(raw[field])
+            size(raw["v"])
+        self._seal_preview(received)
         df = normalize_bars(rows, symbol="MNQ", contract_label=self.instrument["contract_name"],
                             contract_id=self.instrument["contract_id"])
         incoming = {}
@@ -373,6 +394,11 @@ class CandleStore:
         if len(self.bars.keys() | incoming.keys()) > self.max_bars:
             raise FeedError("history_capacity_requires_new_epoch")
         for t, c in incoming.items():
+            preview = self.closed_previews.pop(t, None)
+            if preview is not None:
+                self.preview_checks += 1
+                if preview != tuple(c[k] for k in ("open", "high", "low", "close")):
+                    self.preview_differences += 1
             self.bars.setdefault(t, c)
 
     def completed(self, as_of):
@@ -386,7 +412,8 @@ class CandleStore:
         receipt = self.last_event if self.last_event and self.last_event <= as_of else None
         event_age = (as_of-receipt).total_seconds() if receipt else None
         bar_age = (as_of-stamp(bars[-1]["close_utc"])).total_seconds() if bars else None
-        trade_age = (as_of-self.last_trade).total_seconds() if self.last_trade else None
+        trade_age = (as_of-self.last_trade).total_seconds() if self.last_trade and self.last_trade <= as_of else None
+        source_age = (as_of-self.last_trade_time).total_seconds() if self.last_trade_time and self.last_trade_time <= as_of else None
         warnings = []
         if gaps:
             warnings.append("unclassified_candle_gaps")
@@ -400,7 +427,7 @@ class CandleStore:
             freshness, reason = "stale", "connection_not_ready"
         elif self.correction or gaps or len(bars) < minimum_bars:
             freshness, reason = "degraded", "completed_history_integrity"
-        elif event_age is None or event_age > max_receipt_age or trade_age is None or trade_age > max_receipt_age:
+        elif event_age is None or event_age > max_receipt_age or trade_age is None or trade_age > max_receipt_age or source_age is None or source_age > max_receipt_age:
             freshness, reason = "stale", "trade_stream_stale"
         elif bar_age is None or bar_age > max_completed_age:
             freshness, reason = "stale", "completed_bar_stale"
@@ -540,7 +567,9 @@ class ConnectionManager:
         return dict(connection=self.connection, reason=self.reason, generation=self.generation,
                     failures=self.failures, quote_seen=bool(self.store and self.store.last_quote),
                     trade_seen=bool(self.store and self.store.last_trade),
-                    completed_count=len(self.store.bars) if self.store else 0)
+                    completed_count=len(self.store.bars) if self.store else 0,
+                    preview_checks=self.store.preview_checks if self.store else 0,
+                    preview_differences=self.store.preview_differences if self.store else 0)
 
 
 def local_manager(*, live):

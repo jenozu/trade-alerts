@@ -31,6 +31,10 @@ def store():
     return CandleStore(active_instrument([ROW]))
 
 
+def test_documented_one_digit_display_name():
+    assert active_instrument([dict(ROW, name="MNQZ6")])["contract_id"] == CID
+
+
 def test_exact_contract():
     assert active_instrument([ROW, dict(ROW, id="CON.F.US.ENQ.Z26", symbolId="F.US.ENQ")])["contract_id"] == CID
     for rows in ([], [dict(ROW, activeContract=False)], [ROW, ROW],
@@ -69,6 +73,7 @@ def test_rest_authority_and_visibility():
     assert s.completed(receipt-timedelta(seconds=1)) == []
     b = s.completed(receipt)[0]
     assert b["completed"] and b["volume"] == 10 and b["close"] == 100.25
+    assert s.preview_checks == 1 and s.preview_differences == 1
     s.reconcile([bar(T)], start=T, end=T+MINUTE, received=receipt+MINUTE)
     assert s.completed(receipt+MINUTE)[0] == b
     with pytest.raises(FeedError, match="completed_prefix_changed"):
@@ -232,3 +237,19 @@ def test_subscribe_result_replaced():
     with pytest.raises(FeedError, match="market_data_replaced"):
         hub.subscribe(CID)
     hub.close()
+
+def test_source_timestamp_freshness_not_just_receipt():
+    s = store()
+    s.reconcile([bar(T-MINUTE)], start=T-MINUTE, end=T, received=T)
+    target, args, _ = trade(T)
+    s.ingest(target, args, T+timedelta(seconds=25))
+    health = s.health(T+timedelta(seconds=26), connection="connected", max_receipt_age=15,
+                      max_completed_age=90, minimum_bars=1)
+    assert health["freshness"] == "stale"
+
+
+def test_naive_rest_timestamp_rejected():
+    s = store()
+    raw = dict(bar(T), t="2026-12-10T14:30:00")
+    with pytest.raises(ValueError):
+        s.reconcile([raw], start=T, end=T+MINUTE, received=T+MINUTE)
