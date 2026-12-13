@@ -10,6 +10,8 @@ from datetime import timedelta
 from decimal import Decimal
 import json
 import math
+import os
+import tempfile
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -151,13 +153,15 @@ class ContinuousAnalysis:
     A cumulative prefix cannot be revised in-place; start a separate reconstruction.
     """
     def __init__(self, instrument, strategy, sessions, *, dataset_id,
-                 max_completed_age_seconds, approved_gaps=()):
+                 max_completed_age_seconds, approved_gaps=(), analysis_origin="engine_recorded"):
         self.instrument = validate_instrument(instrument)
         self.strategy, self.sessions = deepcopy(strategy), deepcopy(sessions)
         require(isinstance(dataset_id, str) and bool(dataset_id.strip()), "engine", "dataset ID required")
         require(type(max_completed_age_seconds) in (float, int)
                 and math.isfinite(max_completed_age_seconds) and max_completed_age_seconds > 0,
                 "engine", "explicit positive freshness bound required")
+        require(analysis_origin in ("engine_recorded", "engine_reconstructed"), "engine", "invalid engine origin")
+        self.analysis_origin = analysis_origin
         self.dataset_id, self.bound = dataset_id, max_completed_age_seconds
         self.approved_gaps = {(utc(a,"gap"),utc(b,"gap")) for a,b in approved_gaps}
         self._history = []
@@ -243,7 +247,7 @@ class ContinuousAnalysis:
                      liquidity=None, fair_value_gaps=None, support_resistance=None,
                      draw_on_liquidity=None, preferred_scenario=None, alternative_scenario=None,
                      setup_state="NO ANALYSIS", drawings=[], warnings=warnings, observations=[],
-                     provenance=dict(analysis_origin="engine_recorded", strategy_version="legacy-adapter-v0.1",
+                     provenance=dict(analysis_origin=self.analysis_origin, strategy_version="legacy-adapter-v0.1",
                                      config_version=self._config_version, dataset_id=self.dataset_id))
         if freshness == "fresh":
             frame = _frame(bars)
@@ -312,7 +316,8 @@ class ContinuousAnalysis:
         wire["htf_context"] = legacy["bias"].get("htf_bias")
         # Signed SNR is descriptive; no signed calculation or CHoCH bias flip here.
         reading = wire["timeframes"]["1m"]["snr"]
-        if reading["availability"] == "available" and reading["completed"]:
+        if (reading["availability"] == "available" and reading["completed"] and
+                utc(reading["candle_utc"],"SNR")==utc(stamp,"engine")):
             wire["ltf_momentum"] = reading["direction"]
         if wire["htf_context"] in ("bullish", "bearish") and wire["ltf_momentum"] in ("bullish", "bearish"):
             wire["alignment"] = "aligned" if wire["htf_context"] == wire["ltf_momentum"] else "opposed"
@@ -416,6 +421,13 @@ class ContinuousAnalysis:
                     "legacy.dol","active",event_at)
             else:
                 warnings.append("Legacy DOL source timeframe unavailable")
+        self._adapt_scenarios(wire, legacy, records, stamp=stamp, event_at=event_at, new_bar=new_bar)
+
+    def _adapt_scenarios(self, wire, legacy, records, *, stamp, event_at, new_bar):
+        """Serialize existing planner hypotheses and advance legacy confirmation state."""
+        warnings, observations = wire["warnings"], wire["observations"]
+        cutoff = wire["as_of_utc"]
+        local = utc(cutoff,"engine").astimezone(ET)
         plan = build_trade_plan(legacy,self.strategy)
         in_window = MONITOR_START <= (local.hour,local.minute) < MONITOR_END
         current = {}
@@ -494,7 +506,7 @@ class ContinuousAnalysis:
                             tf,t["price"],t["price"],"legacy.planner."+str(t["source"]),"active",item["known"])
                         if level:
                             targets.append(level)
-            if state=="ENTRY VALID" and not (in_window and qualified and valid_risk and
+            if state=="ENTRY VALID" and not (new_bar and in_window and qualified and valid_risk and
                     present["scenario_status"]=="ENTRY VALID" and
                     present["stop_loss"]["price"] == stop and
                     present["entry_zone"] == candidate["entry_zone"] and
@@ -548,6 +560,7 @@ class ContinuousAnalysis:
 
     def replay(self, candles, cutoffs):
         """Publish only receipt-visible completed prefixes, chronological explicit cutoffs."""
+        require(self.analysis_origin == "engine_reconstructed", "engine", "replay needs reconstruction origin")
         bars = list(candles)
         for cutoff in cutoffs:
             t = utc(cutoff,"replay")
@@ -561,9 +574,24 @@ def write_snapshot(snapshot, directory):
     directory.mkdir(parents=True,exist_ok=True)
     payload = canonical_bytes(state)
     target = directory / (digest(state["snapshot_id"])+".json")
-    with target.open("xb") as stream:
+    # Publish complete bytes atomically with no overwrite of an existing history ID.
+    # A filesystem without hard-link support is intentionally rejected.
+    with tempfile.NamedTemporaryFile(dir=directory, delete=False) as stream:
+        temp = Path(stream.name)
         stream.write(payload)
-    temp = directory / ".latest.tmp"
-    temp.write_bytes(payload)
-    temp.replace(directory / "latest.json")
+        stream.flush()
+        os.fsync(stream.fileno())
+    try:
+        os.link(temp, target)
+    finally:
+        temp.unlink()
+    with tempfile.NamedTemporaryFile(dir=directory, delete=False) as stream:
+        temp = Path(stream.name)
+        stream.write(payload)
+        stream.flush()
+        os.fsync(stream.fileno())
+    try:
+        temp.replace(directory / "latest.json")
+    finally:
+        temp.unlink(missing_ok=True)
     return target
