@@ -17,14 +17,14 @@ import pandas as pd
 
 from src.live_contracts import (
     CONTRACT_TYPE, SCHEMA_VERSION, TIMEFRAMES, SNR_VERSION, ContractError,
-    canonical_bytes, digest, identity, require, utc, validate_candle,
+    canonical_bytes, digest, identity, require, utc, same_metadata, validate_candle,
     validate_candle_series, validate_instrument, validate_snapshot,
     validate_snapshot_sequence, validate_snr, stable_drawing_id,
 )
 from data_clock import filter_resampled_results_as_of
 from resample import generate_standard_timeframes
 from sessions import enrich_with_sessions, required_session_coverage
-from bias import enrich_htf_bias, calculate_timeframe_bias, TIMEFRAME_DURATIONS
+from bias import enrich_htf_bias, calculate_timeframe_bias, TIMEFRAME_DURATIONS, configured_timeframes
 from vwap import enrich_vwap
 from volume import enrich_volume_features
 from snr import build_multitimeframe_snr  # legacy unsigned scoring input ONLY
@@ -74,9 +74,10 @@ def _frame(bars):
         frame[col] = pd.to_datetime(frame[col], utc=True)
     return frame
 
-def legacy_features(frame, strategy, sessions, as_of):
+def legacy_features(frame, strategy, sessions, as_of, resampled=None):
     """Same in-memory stage order as run_pipeline; never call research stages or save files."""
-    resampled = filter_resampled_results_as_of(generate_standard_timeframes(frame), as_of=as_of)
+    if resampled is None:
+        resampled = filter_resampled_results_as_of(generate_standard_timeframes(frame), as_of=as_of)
     data = enrich_htf_bias(frame, resampled, strategy)
     data, _ = enrich_with_sessions(data, sessions, causal=True)
     data = enrich_vwap(data, strategy)
@@ -155,7 +156,7 @@ class ContinuousAnalysis:
         return tuple(json.loads(b) for b in self._history)
 
     def update(self, candles, *, as_of_utc, connection="connected",
-               provisional=None, signed_snr=None, analysis_at_utc=None):
+               provisional=None, signed_snr=None, snr_instrument=None, analysis_at_utc=None):
         """Reject malformed inputs transactionally; use replay() for future-containing histories.
 
         signed_snr is an optional mapping of the six shared readings for this exact
@@ -201,6 +202,9 @@ class ContinuousAnalysis:
         seq = self._sequence + 1 if session == self._session else 1
         warnings = list(reasons)
         slots = {tf: {"structure": None, "snr": unavailable_snr(tf)} for tf in TIMEFRAMES}
+        if signed_snr:
+            require(snr_instrument is not None and same_metadata(validate_instrument(snr_instrument), self.instrument),
+                    "engine", "signed SNR instrument mismatch")
         for tf, reading in (signed_snr or {}).items():
             require(tf in slots and reading.get("timeframe") == tf,"engine","SNR timeframe mismatch")
             slots[tf]["snr"] = validate_snr(reading, as_of_utc)
@@ -231,7 +235,14 @@ class ContinuousAnalysis:
                             warnings=["Required session coverage missing"])
                 warnings.append("Required session coverage missing: " + ", ".join(coverage.missing_due))
             else:
-                data, resampled = legacy_features(frame, self.strategy, self.sessions, cutoff)
+                resampled = filter_resampled_results_as_of(generate_standard_timeframes(frame), as_of=cutoff)
+                needed = set(configured_timeframes(self.strategy)) | {"5m", "15m"}
+                if any(resampled[tf].dataframe.empty for tf in needed):
+                    feed.update(freshness="degraded", reason="Completed timeframe warmup missing",
+                                warnings=["Completed timeframe warmup missing"])
+                    warnings.append("Completed timeframe warmup missing")
+            if feed["freshness"] == "fresh":
+                data, resampled = legacy_features(frame, self.strategy, self.sessions, cutoff, resampled)
                 # A legacy event is labelled at its nominal close; receipt-aware
                 # knowledge is the latest receipt in the causal prefix through that close.
                 closes = [utc(c["close_utc"],"engine") for c in bars]
@@ -275,6 +286,8 @@ class ContinuousAnalysis:
         reading = wire["timeframes"]["1m"]["snr"]
         if reading["availability"] == "available" and reading["completed"]:
             wire["ltf_momentum"] = reading["direction"]
+        if wire["htf_context"] in ("bullish", "bearish") and wire["ltf_momentum"] in ("bullish", "bearish"):
+            wire["alignment"] = "aligned" if wire["htf_context"] == wire["ltf_momentum"] else "opposed"
         def add_obs(kind, desc, observed, available, key):
             item = _evidence(kind, desc, observed, available, key)
             if not any(o["id"] == item["id"] for o in observations):
@@ -339,7 +352,8 @@ class ContinuousAnalysis:
                 add_obs("liquidity_sweep",p["source"]+" swept",iso(p["swept_at"]),
                         known(p["swept_at"]),p["pool_id"])
         wire["liquidity"] = pools
-        frames = {tf: resampled[tf].dataframe for tf in TIMEFRAMES if tf!="1m"}
+        frames = {tf: resampled[tf].dataframe for tf in TIMEFRAMES
+                  if tf!="1m" and not resampled[tf].dataframe.empty}
         frames["1m"] = data
         fvgs = materialize_fvg_state_as_of(build_multitimeframe_fvg_objects(frames,self.strategy),
                                            as_of=pd.Timestamp(cutoff))
@@ -391,10 +405,16 @@ class ContinuousAnalysis:
                     item["evidence"][after] = _evidence("legacy_transition",after,stamp,event_at,[sid,after])
         # Retain an absent thesis only in its previous unoccupied slot; never re-rank it.
         for sid,item in sorted(records.items()):
-            if sid not in current.values() and item["role"] not in current:
+            if sid not in current.values() and item["role"] is not None:
                 if new_bar and _invalidated(item["record"],item["candidate"],legacy):
+                    before = item["record"]["current_state"]
                     item["record"]["current_state"] = "INVALIDATED"
-                current[item["role"]] = sid
+                    if before != "INVALIDATED":
+                        item["evidence"]["INVALIDATED"] = _evidence("legacy_transition","INVALIDATED",stamp,event_at,[sid,"INVALIDATED"])
+                if item["role"] not in current:
+                    current[item["role"]] = sid
+                else:
+                    item["role"] = None
         for role,sid in current.items():
             item = records[sid]
             candidate = item["candidate"]
@@ -408,6 +428,9 @@ class ContinuousAnalysis:
             family = candidate["setup"]["family"]
             stages = REVERSAL_STATES if family=="reversal" else CONTINUATION_STATES
             evidence = item["evidence"]
+            for e in evidence.values():
+                if not any(o["id"] == e["id"] for o in observations):
+                    observations.append(e)
             checklist = []
             for stage in stages:
                 if stage in ("ARMED","WAIT_RETEST","INVALIDATED"):
@@ -455,6 +478,21 @@ class ContinuousAnalysis:
         if wire["ltf_momentum"] is None:
             warnings.append("Signed SNR momentum unavailable")
         warnings.append("Legacy planner point objectives; Live First structural target-zone ranking pending")
+        # Retain exact planner entry/stop references only when representable.
+        for role in ("preferred_scenario","alternative_scenario"):
+            scenario = wire[role]
+            if not scenario or scenario["entry_zone"] is None or scenario["state"] == "INVALIDATED":
+                continue
+            sid = scenario["id"]
+            known_at = records[sid]["known"]
+            parts = [("entry",scenario["entry_zone"]),
+                     ("stop",{"lower":scenario["stop_loss"],"upper":scenario["stop_loss"]})]
+            parts += [(t["id"],t["zone"]) for t in scenario["targets"]]
+            for name,bounds in parts:
+                dtype = "horizontal_line" if bounds["lower"] == bounds["upper"] else "zone"
+                wire["drawings"].append(dict(id=stable_drawing_id(self.instrument,wire["session_id"],sid+":"+name,dtype),
+                    type=dtype,label=name,zone=bounds,timeframe="1m",scenario_id=sid,
+                    source="legacy.planner",status="active",available_at_utc=known_at))
         for level in wire["levels"] + wire["liquidity"] + wire["fair_value_gaps"] + wire["support_resistance"]:
             if level["status"] not in ("active","final","developing","untouched","approached","mitigated"):
                 continue
