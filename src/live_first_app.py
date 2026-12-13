@@ -8,6 +8,7 @@ import argparse,json,os
 from fastapi import FastAPI
 from fastapi.responses import FileResponse,RedirectResponse,JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 from src.live_first_runtime import Orchestrator,Publication
 from src.live_first_sources import Synthetic,Mock
 
@@ -48,6 +49,7 @@ def create_app(mode="synthetic", *, subscription=None, gaps=(), interval=1):
             stop.set(); thread.join(timeout=10)
             publication.set(dict(mode=mode,status="stopped",bundle=None))
     app=FastAPI(lifespan=lifespan)
+    app.add_middleware(TrustedHostMiddleware,allowed_hosts=["127.0.0.1","localhost","testserver"])
     @app.get("/api/state")
     def state():
         value=publication.get()
@@ -55,7 +57,8 @@ def create_app(mode="synthetic", *, subscription=None, gaps=(), interval=1):
         bundle=value.get("bundle")
         if mode=="live" and bundle:
             s=bundle["snapshot"]; c=s["last_completed_candle"]
-            if c is None or (datetime.now(timezone.utc)-datetime.fromisoformat(c["close_utc"])).total_seconds()>s["feed"]["max_completed_age_seconds"]:
+            receipt=value.get("provider_receipt_utc")
+            if receipt is None or (datetime.now(timezone.utc)-datetime.fromisoformat(receipt)).total_seconds()>15 or c is None or (datetime.now(timezone.utc)-datetime.fromisoformat(c["close_utc"])).total_seconds()>s["feed"]["max_completed_age_seconds"]:
                 value=dict(mode=mode,status="completed_bar_expired",bundle=None)
         return JSONResponse(value,headers={"Cache-Control":"no-store"})
     @app.get("/api/health")

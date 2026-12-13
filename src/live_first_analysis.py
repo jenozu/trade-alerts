@@ -187,7 +187,8 @@ class ContinuousAnalysis:
         return tuple(json.loads(b) for b in self._history)
 
     def update(self, candles, *, as_of_utc, connection="connected",
-               provisional=None, signed_snr=None, snr_instrument=None, analysis_at_utc=None):
+               provisional=None, signed_snr=None, snr_instrument=None, analysis_at_utc=None,
+               publication_clock=None):
         """Reject malformed inputs transactionally; use replay() for future-containing histories.
 
         signed_snr is an optional mapping of the six shared readings for this exact
@@ -306,6 +307,10 @@ class ContinuousAnalysis:
             for tf in TIMEFRAMES:
                 slots[tf]["snr"] = unavailable_snr(tf)
         state["warnings"] = list(dict.fromkeys(state["warnings"]))
+        if publication_clock is not None:
+            actual = utc(publication_clock(), 'engine.publication')
+            require(actual >= published, 'engine', 'publication clock regressed')
+            state['analysis_at_utc'] = actual.isoformat()
         validated = validate_snapshot(state)
         # Commit all mutable state only after contract validation.
         self._history.append(canonical_bytes(validated))

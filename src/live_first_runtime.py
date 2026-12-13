@@ -118,7 +118,7 @@ class Orchestrator:
         self.engine=ContinuousAnalysis(instrument,self.strategy,self.sessions,
             dataset_id=f"{self.mode}:{self.run}:{self.epoch}",max_completed_age_seconds=bound,
             approved_gaps=self.approved,analysis_origin="engine_reconstructed" if self.mode!="live" else "engine_recorded")
-        self.key=key; self.prefix=[]; self.last_cutoff=None; self.last_preview=None
+        self.key=key; self.prefix=[]; self.last_cutoff=None; self.last_preview=None; self.failed=False
     def consume(self, view):
         """Process each newly completed minute in order after initial warmup.
         A batch received late is never backdated. Intermediate late prefixes
@@ -150,13 +150,17 @@ class Orchestrator:
             # On recovery, retain immutable history but do not advance a stale
             # scenario through a discontinuity. Warm up a separate dataset.
             if self.was_blocked and self.prefix:
-                self._new_engine(inst,key,feed["max_completed_age_seconds"])
+                prior=self.prefix
+                self._new_engine(inst,key,feed['max_completed_age_seconds'])
+                self.prefix=prior
             self.was_blocked=False
             if self.prefix and len(rows)==len(self.prefix) and preview==self.last_preview:
                 # Refresh liveness without recalculating. Live clients also
                 # enforce actual completed-bar age in the API.
                 current=self.publication.get()
-                if current.get("bundle"): self.publication.set(current); return
+                if current.get("bundle"):
+                    if self.mode=="live": current["provider_receipt_utc"]=feed.get("last_received_utc")
+                    self.publication.set(current); return
             self.publication.set(dict(mode=self.mode,status="calculating",bundle=None))
             counts=range(len(self.prefix)+1,len(rows)+1) if self.prefix else [len(rows)]
             if len(rows)==len(self.prefix): counts=[len(rows)]
@@ -167,12 +171,10 @@ class Orchestrator:
                 # only for simulated observations. Distinct increasing receipt
                 # cutoffs for equal-receipt batches are not fabricated: older
                 # prefixes are consumed but not emitted as actionable history.
-                at=cutoff if self.mode!="live" else max(cutoff,datetime.now(UTC))
+                at=(cutoff+timedelta(microseconds=count-(len(self.prefix)+1))) if self.mode!='live' and len(rows)>len(self.prefix) and self.prefix else cutoff
+                if self.mode=='live': at=max(cutoff,datetime.now(UTC))
                 if self.last_cutoff is not None and at<=self.last_cutoff:
-                    if not final:
-                        self.processed+=1
-                        continue
-                    self._new_engine(inst,key,feed["max_completed_age_seconds"])
+                    raise ValueError('nonmonotonic_processing_clock')
                 p=preview if final else None
                 if p and stamp(p["close_utc"])<=at: p=None
                 frames,previews,gaps=aggregate(part,p,inst,at.isoformat(),self.approved)
@@ -183,17 +185,21 @@ class Orchestrator:
                 # Nonfinal catch-up prefixes are not current market state.
                 connection="connected" if ready and final else "disconnected"
                 s=self.engine.update(part,as_of_utc=at.isoformat(),connection=connection,
-                    provisional=p,signed_snr=snr["completed"],snr_instrument=inst)
-                s["analysis_at_utc"]=max(at,datetime.now(UTC)).isoformat()
-                if s["feed"]["freshness"]=="fresh": s["alignment"]=snr["alignment"]
-                else: snr["provisional"]={k:None for k in TIMEFRAMES}
+                    provisional=p,signed_snr=snr['completed'],snr_instrument=inst,
+                    publication_clock=lambda:max(at,datetime.now(UTC)).isoformat())
+                if s['feed']['freshness']!='fresh': snr['provisional']={k:None for k in TIMEFRAMES}
                 s=validate_snapshot(s,expected_namespace=source_namespace(inst),
                     expected_analysis_origin=self.engine.analysis_origin)
                 self.last_cutoff=at; self.processed+=1
                 if final:
                     bundle=dict(snapshot=s,candles={k:v[-240:]+([previews[k]] if previews[k] else [])
-                        for k,v in frames.items()},provisional_snr=snr["provisional"])
-                    self.publication.set(dict(mode=self.mode,status="ready" if ready else "warming_up",bundle=bundle))
+                        for k,v in frames.items()},provisional_snr=snr["provisional"],snr_alignment=snr["alignment"] if s["feed"]["freshness"]=="fresh" else None)
+                    if self.mode=="live":
+                        receipt=feed.get("last_received_utc")
+                        if receipt is None or (datetime.now(UTC)-stamp(receipt)).total_seconds()>15:
+                            self.block("trade_receipt_expired"); return
+                    self.publication.set(dict(mode=self.mode,status="ready" if ready else "warming_up",bundle=bundle,
+                        provider_receipt_utc=feed.get("last_received_utc") if self.mode=="live" else None))
                     if self.recorder: self.recorder.publish(deepcopy(bundle))
             self.prefix=list(rows); self.last_preview=deepcopy(preview)
         except Exception as exc:
