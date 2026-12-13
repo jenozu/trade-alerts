@@ -39,6 +39,7 @@ from dealing_range import enrich_dealing_ranges
 from dol import enrich_draw_on_liquidity
 from scorer import enrich_scores, add_score_change_events
 from market_state import build_market_state
+from validate_data import validate_market_data, classify_analysis_status, allowed_warnings_from_validation_config
 from trade_planner import build_trade_plan
 from live_setup_state import (
     arm_scenario, advance_scenario, scenario_id, _invalidated,
@@ -114,6 +115,23 @@ def _evidence(kind, description, observed, known, key):
     return dict(id="e:" + digest([kind, key, observed])[:24], kind=kind,
                 description=description, observed_at_utc=observed,
                 available_at_utc=known, completed=True)
+
+def _objective_timeframe(source):
+    """Only map source timeframes supported by existing labels; unknown stays unavailable."""
+    source = str(source)
+    if source in ("pdh","pdl","previous_close","prior_day_half_back","pdc","half_back"):
+        return "1d"
+    if source in ("pmh","pml","asia_high","asia_low","london_high","london_low",
+                  "overnight_high","overnight_low","week_high","week_low","ash","asl",
+                  "loh","lol","onh","onl","cash_open","or5_high","or5_low","or15_high","or15_low","vwap"):
+        return "session"
+    if "5m" in source:
+        return "5m"
+    if "htf" in source:
+        return None
+    if "swing" in source or "equal" in source or "1m" in source:
+        return "1m"
+    return None
 
 def _phase(local, config):
     # Use the configured session boundaries rather than infer entry eligibility.
@@ -242,6 +260,16 @@ class ContinuousAnalysis:
                                 warnings=["Completed timeframe warmup missing"])
                     warnings.append("Completed timeframe warmup missing")
             if feed["freshness"] == "fresh":
+                report = validate_market_data(frame)
+                allowed = set(allowed_warnings_from_validation_config(self.sessions))
+                # Contract gap check above already classified every exact gap.
+                allowed.add("timestamp_gaps")
+                quality = classify_analysis_status(report, allowed_warning_categories=allowed)
+                if quality.status != "pass":
+                    feed.update(freshness="degraded", reason="Legacy data quality check failed",
+                                warnings=list(quality.reasons))
+                    warnings.extend(quality.reasons)
+            if feed["freshness"] == "fresh":
                 data, resampled = legacy_features(frame, self.strategy, self.sessions, cutoff, resampled)
                 # A legacy event is labelled at its nominal close; receipt-aware
                 # knowledge is the latest receipt in the causal prefix through that close.
@@ -348,9 +376,10 @@ class ContinuousAnalysis:
                            "legacy.liquidity_registry",p["state"],known(p["created_at"]))
             if level:
                 pools.append(level)
-            if pd.notna(p["swept_at"]) and iso(p["swept_at"]) == last["close_utc"]:
-                add_obs("liquidity_sweep",p["source"]+" swept",iso(p["swept_at"]),
-                        known(p["swept_at"]),p["pool_id"])
+            for field in ("swept_at","broken_at","reclaimed_at","invalidated_at"):
+                if pd.notna(p[field]):
+                    add_obs("liquidity_"+field.removesuffix("_at"),p["source"]+" "+field.removesuffix("_at"),
+                            iso(p[field]),known(p[field]),p["pool_id"])
         wire["liquidity"] = pools
         frames = {tf: resampled[tf].dataframe for tf in TIMEFRAMES
                   if tf!="1m" and not resampled[tf].dataframe.empty}
@@ -364,6 +393,10 @@ class ContinuousAnalysis:
                 "legacy.fvg_state",f["state_as_of"],known(f["available_at"]))
             if level:
                 wire["fair_value_gaps"].append(level)
+                for field in ("first_touch_time","retest_hold_time","full_fill_time","invalidation_time","inverse_fvg_time"):
+                    if pd.notna(f[field]):
+                        add_obs("fvg_"+field.removesuffix("_time"),level["label"]+" "+field.removesuffix("_time"),
+                                iso(f[field]),known(f[field]),level["id"])
         wire["support_resistance"] = []
         for z in legacy["support_resistance"]["zones"]:
             # Only serialize explicitly timestamped exact bounds; no midpoint rounding.
@@ -376,9 +409,13 @@ class ContinuousAnalysis:
         primary = legacy["draw_on_liquidity"]["primary"]
         if primary is not None:
             price = primary.get("price")
-            wire["draw_on_liquidity"] = _level("dol:"+str(primary["target_type"]),
-                "liquidity_objective",str(primary["target_type"]),"1m",price,price,
-                "legacy.dol","active",event_at)
+            tf = _objective_timeframe(primary["target_type"])
+            if tf:
+                wire["draw_on_liquidity"] = _level("dol:"+str(primary["target_type"]),
+                    "liquidity_objective",str(primary["target_type"]),tf,price,price,
+                    "legacy.dol","active",event_at)
+            else:
+                warnings.append("Legacy DOL source timeframe unavailable")
         plan = build_trade_plan(legacy,self.strategy)
         in_window = MONITOR_START <= (local.hour,local.minute) < MONITOR_END
         current = {}
@@ -451,12 +488,17 @@ class ContinuousAnalysis:
             targets = []
             for name,t in candidate["targets"].items():
                 if t and (t["price"] > hi if long else t["price"] < lo):
-                    level = _level(sid+":"+name,"structural_objective",name.upper()+": "+str(t["source"]),
-                        "1m",t["price"],t["price"],"legacy.planner","active",item["known"])
-                    if level:
-                        targets.append(level)
+                    tf = _objective_timeframe(t["source"])
+                    if tf:
+                        level = _level(sid+":"+name,"structural_objective",name.upper()+": "+str(t["source"]),
+                            tf,t["price"],t["price"],"legacy.planner."+str(t["source"]),"active",item["known"])
+                        if level:
+                            targets.append(level)
             if state=="ENTRY VALID" and not (in_window and qualified and valid_risk and
                     present["scenario_status"]=="ENTRY VALID" and
+                    present["stop_loss"]["price"] == stop and
+                    present["entry_zone"] == candidate["entry_zone"] and
+                    present["targets"] == candidate["targets"] and
                     all(c["status"]=="completed" for c in checklist) and
                     (self.instrument["metadata_verified"] or self.instrument["data_source"]=="synthetic")):
                 state = "READY"
@@ -490,9 +532,12 @@ class ContinuousAnalysis:
             parts += [(t["id"],t["zone"]) for t in scenario["targets"]]
             for name,bounds in parts:
                 dtype = "horizontal_line" if bounds["lower"] == bounds["upper"] else "zone"
+                target = next((t for t in scenario["targets"] if t["id"] == name),None)
                 wire["drawings"].append(dict(id=stable_drawing_id(self.instrument,wire["session_id"],sid+":"+name,dtype),
-                    type=dtype,label=name,zone=bounds,timeframe="1m",scenario_id=sid,
-                    source="legacy.planner",status="active",available_at_utc=known_at))
+                    type=dtype,label=target["label"] if target else name,zone=bounds,
+                    timeframe=target["timeframe"] if target else "1m",scenario_id=sid,
+                    source="legacy.planner",status="stale" if scenario["state"]=="WAIT" else "active",
+                    available_at_utc=known_at))
         for level in wire["levels"] + wire["liquidity"] + wire["fair_value_gaps"] + wire["support_resistance"]:
             if level["status"] not in ("active","final","developing","untouched","approached","mitigated"):
                 continue
