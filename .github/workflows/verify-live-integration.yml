@@ -1,0 +1,57 @@
+name: Verify Live First integrated application
+on:
+  pull_request:
+    paths:
+      - 'src/live_first_runtime.py'
+      - 'src/live_first_sources.py'
+      - 'src/live_first_app.py'
+      - 'dashboard/**'
+      - 'tests/test_live_first_runtime.py'
+      - '.github/workflows/verify-live-integration.yml'
+permissions:
+  contents: read
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      PYTHONPATH: ${{ github.workspace }}:${{ github.workspace }}/src
+      GIT_AUTHOR_NAME: CI Fixture
+      GIT_AUTHOR_EMAIL: ci-fixture@example.invalid
+      GIT_COMMITTER_NAME: CI Fixture
+      GIT_COMMITTER_EMAIL: ci-fixture@example.invalid
+      INTEGRATION_EVIDENCE: integration-evidence.json
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: python -m pip install -r requirements.txt -r requirements-live-integration.txt playwright
+      - name: Focused integrated runtime and resource measurements
+        run: /usr/bin/time -v python -m pytest -q tests/test_live_first_runtime.py --junitxml=integration-tests.xml
+      - name: Full regression suite
+        run: python -m pytest -q --junitxml=integration-full.xml
+      - run: python -m dashboard.export_fixtures
+      - run: npm install && npm run build && npx playwright install --with-deps chromium && npm test
+        working-directory: dashboard
+      - name: Actual local backend and dashboard
+        run: |
+          python -m playwright install chromium
+          python -m src.live_first_app > integration-server.log 2>&1 &
+          PID=$!
+          trap 'kill "$PID" 2>/dev/null || true' EXIT
+          for n in $(seq 1 60); do curl -fsS http://127.0.0.1:8765/api/health && break; sleep 1; done
+          python scripts/check_live_integration_browser.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-first-integration-evidence
+          path: |
+            integration-evidence.json
+            integration-tests.xml
+            integration-full.xml
+            integration-dashboard.png
+            integration-server.log
