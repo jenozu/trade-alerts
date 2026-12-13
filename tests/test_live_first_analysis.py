@@ -12,7 +12,7 @@ from src.live_contracts import ContractError, validate_snapshot, validate_snapsh
 from tests.fixtures.live_first.generate import DAY, candle, history, instrument, iso
 from structure import load_strategy_config
 from sessions import load_sessions_config
-from test_live_setup_state import _candidate, _observation, _reversal_replay, _continuation_replay
+from tests.test_live_setup_state import _candidate, _observation, _reversal_replay, _continuation_replay
 
 
 def make_engine(**kwargs):
