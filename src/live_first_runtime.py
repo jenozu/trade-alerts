@@ -124,6 +124,7 @@ class Orchestrator:
         A batch received late is never backdated. Intermediate late prefixes
         are not published as fresh trading opportunities.
         """
+        started=monotonic()
         try:
             if not view:
                 self.block("awaiting_instrument"); return
@@ -149,7 +150,7 @@ class Orchestrator:
                 return
             # On recovery, retain immutable history but do not advance a stale
             # scenario through a discontinuity. Warm up a separate dataset.
-            if self.was_blocked and self.prefix:
+            if self.was_blocked and self.engine is not None and self.last_cutoff is not None:
                 prior=self.prefix
                 self._new_engine(inst,key,feed['max_completed_age_seconds'])
                 self.prefix=prior
@@ -159,7 +160,7 @@ class Orchestrator:
                 # enforce actual completed-bar age in the API.
                 current=self.publication.get()
                 if current.get("bundle"):
-                    if self.mode=="live": current["provider_receipt_utc"]=feed.get("last_received_utc")
+                    if self.mode=="live": current["provider_expires_utc"]=view.get("provider_expires_utc")
                     self.publication.set(current); return
             self.publication.set(dict(mode=self.mode,status="calculating",bundle=None))
             counts=range(len(self.prefix)+1,len(rows)+1) if self.prefix else [len(rows)]
@@ -193,13 +194,15 @@ class Orchestrator:
                 self.last_cutoff=at; self.processed+=1
                 if final:
                     bundle=dict(snapshot=s,candles={k:v[-240:]+([previews[k]] if previews[k] else [])
-                        for k,v in frames.items()},provisional_snr=snr["provisional"],snr_alignment=snr["alignment"] if s["feed"]["freshness"]=="fresh" else None)
+                        for k,v in frames.items()},provisional_snr=snr["provisional"],snr_alignment=snr["alignment"] if s["feed"]["freshness"]=="fresh" else None,
+                        processing_ms=(monotonic()-started)*1000)
                     if self.mode=="live":
-                        receipt=feed.get("last_received_utc")
-                        if receipt is None or (datetime.now(UTC)-stamp(receipt)).total_seconds()>15:
+                        deadline=view.get("provider_expires_utc")
+                        if deadline is None or datetime.now(UTC)>=stamp(deadline):
                             self.block("trade_receipt_expired"); return
-                    self.publication.set(dict(mode=self.mode,status="ready" if ready else "warming_up",bundle=bundle,
-                        provider_receipt_utc=feed.get("last_received_utc") if self.mode=="live" else None))
+                    status="ready" if ready and s["feed"]["freshness"]=="fresh" else "warming_up_or_degraded"
+                    self.publication.set(dict(mode=self.mode,status=status,bundle=bundle,
+                        provider_expires_utc=view.get("provider_expires_utc") if self.mode=="live" else None))
                     if self.recorder: self.recorder.publish(deepcopy(bundle))
             self.prefix=list(rows); self.last_preview=deepcopy(preview)
         except Exception as exc:

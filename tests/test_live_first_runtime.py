@@ -120,3 +120,25 @@ def test_api_no_credentials_and_no_fallback():
     assert r.status_code==200 and r.json()["mode"]=="synthetic" and r.json()["bundle"] is None
     assert r.headers["cache-control"]=="no-store"
     assert client.get("/api/health").json()["persistent_recording"] is False
+
+
+def test_aggregation_receipt_and_closure_validation():
+    source=Synthetic(); source.step()
+    rows=deepcopy(source.completed[-5:]); t=utc(rows[0]["open_utc"],"test")
+    # Pick the preceding aligned five-minute bucket, not the developing tail.
+    aligned=[c for c in source.completed if c["open_utc"]>= (t-timedelta(minutes=10)).isoformat()]
+    start=next(i for i,c in enumerate(aligned) if utc(c["open_utc"],"test").minute%5==0)
+    rows=deepcopy(aligned[start:start+5]); assert len(rows)==5
+    late=utc(rows[-1]["close_utc"],"test")+timedelta(seconds=20)
+    rows[0]["received_at_utc"]=late.isoformat()
+    frames,_,_=aggregate(rows,None,rows[0]["instrument"],late.isoformat(),())
+    assert frames["5m"][0]["received_at_utc"]==late.isoformat()
+    assert frames["5m"][0]["completed"]
+    with pytest.raises(Exception): aggregate(rows,None,rows[0]["instrument"],(late-timedelta(seconds=1)).isoformat(),())
+    with pytest.raises(ValueError,match="unclassified_base_gap"): aggregate(rows[:1]+rows[2:],None,rows[0]["instrument"],late.isoformat(),())
+
+def test_live_calendar_normalization_without_credentials():
+    pytest.importorskip("fastapi")
+    from src.live_first_app import create_app
+    create_app("live",subscription="sim",gaps=[["2026-12-10T22:00:00+00:00","2026-12-10T23:00:00+00:00"]])
+    with pytest.raises(ValueError): create_app("live",subscription="sim",gaps=[["2026-12-10T23:00:00+00:00","2026-12-10T22:00:00+00:00"]])

@@ -37,7 +37,7 @@ Single owner worker initializes source, reads detached view, gates on feed healt
 | Strategy | Preserve legacy planner/state, risk/TP filtering, countertrend/CHoCH semantics; target-zone ranking and other unresolved decisions remain in #26. No new rules. |
 | Recovery | Same-contract gap backfill uses new analysis dataset and no historical entry reconstruction. Historical corrections and capacity require explicit restart. No checkpoint recovery. |
 | Schedule | Continuous per minute throughout feed, including premarket/post-open; no configurable 11:30 stop or 5-minute early schedule yet. |
-| Feed thresholds | 15s provider receipt, 90s completed age and 20s local publication lease are conservative provisional engineering defaults, not a latency certification. |
+| Feed thresholds | 15s provider trade receipt/source-event expiry, 90s completed age and 20s local publication lease are conservative provisional engineering defaults, not a latency certification. |
 | Runtime performance | Full-prefix recomputation and engine's in-memory history may be costly; measure before adopting live. No incremental optimization, memory ceiling beyond feed store, or Windows certification. |
 | Storage | Recorder seam only, permissions and separate storage implementation needed. |
 | UI | Integrated export disabled; daily candle wire schema unsupported; no Topstep integration, order functionality or automatic delivery. |

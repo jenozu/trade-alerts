@@ -1,6 +1,6 @@
 """Loopback-only local runtime. Start via python -m src.live_first_app."""
 from contextlib import asynccontextmanager
-from datetime import datetime,timezone
+from datetime import datetime,timezone,timedelta
 from pathlib import Path
 from threading import Thread,Event
 import argparse,json,os
@@ -9,12 +9,19 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse,RedirectResponse,JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
-from src.live_first_runtime import Orchestrator,Publication
+from src.live_first_runtime import Orchestrator,Publication,stamp
 from src.live_first_sources import Synthetic,Mock
 
 def create_app(mode="synthetic", *, subscription=None, gaps=(), interval=1):
     if mode not in ("synthetic","mock","live"): raise ValueError("unknown mode")
     if mode=="live" and subscription not in ("sim","live"): raise ValueError("explicit subscription required")
+    normalized=[]
+    for pair in gaps:
+        if not isinstance(pair,(list,tuple)) or len(pair)!=2: raise ValueError("closure pair required")
+        lo,hi=map(stamp,pair)
+        if lo>=hi or lo.second or hi.second or lo.microsecond or hi.microsecond: raise ValueError("invalid closure interval")
+        normalized.append((lo.isoformat(),hi.isoformat()))
+    gaps=tuple(normalized)
     publication=Publication(); stop=Event()
     def worker():
         source=runtime=None
@@ -33,7 +40,11 @@ def create_app(mode="synthetic", *, subscription=None, gaps=(), interval=1):
                 if store is not None and (store.mismatches or store.correction):
                     runtime.block("provider_integrity_failure_restart_required")
                 else:
-                    runtime.consume(source.view())
+                    view=source.view()
+                    if mode=='live' and view and store:
+                        clocks=(store.last_event,store.last_trade,store.last_trade_time)
+                        view['provider_expires_utc']=(min(clocks)+timedelta(seconds=manager.receipt_age)).isoformat() if all(clocks) else None
+                    runtime.consume(view)
                 stop.wait(interval)
         except Exception as exc:
             publication.set(dict(mode=mode,status="runtime_failed:"+type(exc).__name__,bundle=None))
@@ -57,8 +68,8 @@ def create_app(mode="synthetic", *, subscription=None, gaps=(), interval=1):
         bundle=value.get("bundle")
         if mode=="live" and bundle:
             s=bundle["snapshot"]; c=s["last_completed_candle"]
-            receipt=value.get("provider_receipt_utc")
-            if receipt is None or (datetime.now(timezone.utc)-datetime.fromisoformat(receipt)).total_seconds()>15 or c is None or (datetime.now(timezone.utc)-datetime.fromisoformat(c["close_utc"])).total_seconds()>s["feed"]["max_completed_age_seconds"]:
+            deadline=value.get("provider_expires_utc")
+            if deadline is None or datetime.now(timezone.utc)>=datetime.fromisoformat(deadline) or c is None or (datetime.now(timezone.utc)-datetime.fromisoformat(c["close_utc"])).total_seconds()>s["feed"]["max_completed_age_seconds"]:
                 value=dict(mode=mode,status="completed_bar_expired",bundle=None)
         return JSONResponse(value,headers={"Cache-Control":"no-store"})
     @app.get("/api/health")
