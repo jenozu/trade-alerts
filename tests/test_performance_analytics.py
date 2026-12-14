@@ -191,3 +191,29 @@ def test_zero_risk_and_duplicates(tmp_path):
         assert s["gross_outcomes"]["breakeven"]==1
         assert s["gross_outcomes"]["profit_factor"] is None
         assert val(s["average_gross_r"]) is None
+
+
+def test_storage_excursions_late_gap_and_cutoff(tmp_path,monkeypatch):
+    clock=[stamp(later(1))]
+    monkeypatch.setattr("src.trading_journal.now",lambda:clock[0])
+    s=ready()
+    with SessionStorage(tmp_path) as storage:
+        storage.append_snapshot(s)
+        j=TradingJournal(storage)
+        t=create(j,category="replay",setup="continuation")
+        f=add(j,t,"buy",1,20000,1,commission=0,fees=0)
+        j.associate(t,decision_id=f,decision_at=T,session_id=s["session_id"],snapshot_id=s["snapshot_id"])
+        clock[0]=stamp(later(90))
+        add(j,t,"sell",1,20001,90,commission=0,fees=0)
+        a=PerformanceAnalytics(j)
+        for n in (0,60):
+            c=candle(datetime.fromisoformat(later(n)),80000,80004,inst=s["instrument"])
+            storage.append_candle(s["session_id"],c,available_at_utc=c["received_at_utc"])
+        assert a.report(category="replay",cutoff_utc=later(90))["rows"][0]["excursion"]["status"]=="unavailable"
+        complete=a.report(category="replay",cutoff_utc=later(120))
+        assert complete["rows"][0]["excursion"]["status"]=="bounded_candle_estimate"
+        assert a.report(category="replay",cutoff_utc=later(120),
+                        filters={"snr_direction_1m":"neutral"})["summary"]["trade_count"]==1
+        storage.record_gap(s["session_id"],start_utc=later(20),detected_utc=later(121),reason="synthetic gap")
+        assert a.report(category="replay",cutoff_utc=later(120))==complete
+        assert a.report(category="replay",cutoff_utc=later(121))["rows"][0]["excursion"]["reason"]=="recorded gap overlaps holding window"

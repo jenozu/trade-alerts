@@ -51,7 +51,9 @@ snr_alignment (as published), htf_context, observation, adherence.
 Observation groups overlap; null group means unknown/unobserved, not absence
 of behaviour. Range filters date_from/date_to (inclusive entry trading dates),
 holding_min/max (seconds), risk_min/max (USD). Six timeframe completed direction
-values available on row, not recomputed. No provisional direction treated as
+values available on row, not recomputed; filter/group with snr_direction_1m,
+snr_direction_5m, snr_direction_15m, snr_direction_30m, snr_direction_1h or
+snr_direction_4h. Published alignment is not independently recalculated. No provisional direction treated as
 completed. ET 18:00 rollover per shared contract; no exchange holiday adjustment.
 Period financial flows by exit trading date, fee totals by fill trading date,
 trade frequency/planned risk and execution discipline by entry trading date,
@@ -89,8 +91,8 @@ test. Trends descriptive, no causal or statistically verified improvement.
 
 Excursions: single entry/full exit only, exact contract, explicit associated
 session, all holding-window completed 1m candles visible at report cutoff.
-Recorded gap overlapping holding window or missing bars -> unavailable.
-Full-held bar extrema and fills supply lower bounds; intersecting boundary
+Recorded restart or explicit producer gap overlapping holding window or missing bars -> unavailable.
+Strictly interior bar extrema and fills supply lower bounds; intersecting boundary
 bars supply upper bounds, including entry/exit price. Gross USD bounds
 use constant quantity and multiplier. Profit giveback bounds = peak
 favourable gross move minus final realized gross; no exact intrabar ordering.
