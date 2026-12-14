@@ -16,6 +16,10 @@ jobs:
     timeout-minutes: 35
     env:
       PYTHONPATH: ${{ github.workspace }}:${{ github.workspace }}/src
+      GIT_AUTHOR_NAME: CI Fixture
+      GIT_AUTHOR_EMAIL: ci-fixture@example.invalid
+      GIT_COMMITTER_NAME: CI Fixture
+      GIT_COMMITTER_EMAIL: ci-fixture@example.invalid
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -65,6 +69,10 @@ jobs:
     timeout-minutes: 25
     env:
       PYTHONPATH: ${{ github.workspace }};${{ github.workspace }}/src
+      GIT_AUTHOR_NAME: CI Fixture
+      GIT_AUTHOR_EMAIL: ci-fixture@example.invalid
+      GIT_COMMITTER_NAME: CI Fixture
+      GIT_COMMITTER_EMAIL: ci-fixture@example.invalid
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
