@@ -58,3 +58,133 @@ def test_reproduce_f001_gap_backfill_rejected():
     with pytest.raises(ContractError,match="completed history changed or truncated"):
         engine.update([a,b,c],as_of_utc=cutoff.isoformat())
     assert engine.history[-1]==first
+
+
+# Component candle-derived probes. Prior structure and liquidity levels are
+# explicitly supplied test context, not mocked confirmation flags.
+import pandas as pd
+from src.live_first_runtime import aggregate, Orchestrator
+from src.live_projectx import CandleStore, FeedError, active_instrument
+from liquidity import enrich_liquidity_features
+from fvg import enrich_fvg_features
+from structure import (add_displacement, build_displacement_settings,
+    build_structure_settings, detect_structure_breaks, deduplicate_breaks,
+    classify_structure_events, add_core_sequence_flags, add_fvg_structure_sequences,
+    add_production_setup_sequences)
+from trade_planner import _confirmation_criteria
+from resample import resample_timeframe
+from data_clock import filter_as_of
+
+def feature_rows(sign, failed=False):
+    base=[(100,100.5,99.75,100.25)]*25
+    base += [(100,100.5,98.5,100.25),(100.25,104.25,100.25,104),
+             (104,104.5,103.25,104.25)]
+    base += [(103.5,103.75,99.75,100) if failed else (104.25,104.5,102,103.5)]
+    if sign==-1:
+        base=[(200-o,200-l,200-h,200-c) for o,h,l,c in base]
+    frame=pd.DataFrame(base,columns=["open","high","low","close"])
+    frame["timestamp"]=pd.date_range(START,periods=len(frame),freq="min")
+    frame["volume"]=100
+    frame["active_internal_swing_high"]=102 if sign==1 else 101
+    frame["active_internal_swing_low"]=99 if sign==1 else 98
+    frame["pdl"]=99 if sign==1 else float("nan")
+    frame["pdh"]=101 if sign==-1 else float("nan")
+    return frame
+
+def component_chain(frame, sign, family):
+    cfg=load_strategy_config()
+    frame=frame.copy()
+    frame["internal_structure_trend"]=("bearish" if sign==1 else "bullish") if family=="reversal" else "neutral"
+    result=enrich_liquidity_features(frame,cfg)
+    result,_=enrich_fvg_features(result,cfg)
+    result=add_displacement(result,settings=build_displacement_settings(cfg))
+    settings=build_structure_settings(cfg)
+    result=detect_structure_breaks(result,settings=settings)
+    result=deduplicate_breaks(result)
+    result=classify_structure_events(result,settings=settings)
+    result=add_core_sequence_flags(result)
+    result=add_fvg_structure_sequences(result)
+    # Explicit component interface: actual candle-derived break and displacement,
+    # not a claim of parity with separate richer production structure-state module.
+    for d in ("bullish","bearish"):
+        result[d+"_displacement_structure_break_event"]=result[d+"_structure_break_event"] & result[d+"_displacement"]
+    return add_production_setup_sequences(result)
+
+@pytest.mark.parametrize("sign",[1,-1])
+@pytest.mark.parametrize("family",["reversal","continuation"])
+@pytest.mark.parametrize("failed",[False,True])
+def test_component_candle_confirmation(sign,family,failed):
+    direction="bullish" if sign==1 else "bearish"
+    result=component_chain(feature_rows(sign,failed),sign,family)
+    assert bool(result.loc[25,("sell" if sign==1 else "buy")+"_side_liquidity_sweep"])
+    assert bool(result.loc[26,direction+"_displacement"])
+    assert bool(result.loc[26,direction+"_structure_break_event"])
+    assert bool(result.loc[27,direction+"_fvg_created"])
+    assert not bool(result.loc[27,direction+"_"+family+"_sequence"])
+    assert bool(result.loc[28,direction+"_fvg_retest_hold"]) is (not failed)
+    assert bool(result.loc[28,direction+"_"+family+"_sequence"]) is (not failed)
+    if family=="continuation" and not failed:
+        assert not result[direction+"_bos"].any()
+        # Reproduces F-004 at planner boundary from candle-derived sequence.
+        criteria,eligible=_confirmation_criteria(
+            {"structure":{direction+"_continuation_sequence":bool(result.loc[28,direction+"_continuation_sequence"]),
+                          direction+"_bos":False,"recent_"+direction+"_bos":False}},
+            "long" if sign==1 else "short","continuation",True)
+        assert eligible and next(c for c in criteria if c["criterion"]=="micro_bos")["satisfied"]
+
+@pytest.mark.parametrize("sign",[1,-1])
+def test_component_future_candle_perturbation(sign):
+    a=feature_rows(sign)
+    prefix=a.iloc[:28].copy()
+    a.loc[28,["open","high","low","close"]]=[100,150,50,100]
+    columns=[("bullish" if sign==1 else "bearish")+suffix for suffix in
+        ("_fvg_created","_fvg_retest_hold","_core_sequence","_reversal_sequence","_continuation_sequence")]
+    pd.testing.assert_frame_equal(component_chain(prefix,sign,"reversal")[columns],
+        component_chain(a,sign,"reversal").iloc[:28][columns].reset_index(drop=True))
+
+def test_utc_aggregation_cutoff_and_late_receipt():
+    rows=[bar(i,20000+i,20002+i,19999+i,20001+i) for i in range(5)]
+    late=START+timedelta(minutes=5,seconds=7)
+    rows[0]["received_at_utc"]=late.isoformat()
+    frames,previews,_=aggregate(rows,None,INSTRUMENT,late.isoformat(),())
+    c=frames["5m"][0]
+    assert (c["open"],c["high"],c["low"],c["close"],c["volume"])==(20000,20006,19999,20005,50)
+    assert c["received_at_utc"]==late.isoformat() and c["completed"]
+    with pytest.raises(ContractError):
+        aggregate(rows,None,INSTRUMENT,(late-timedelta(seconds=1)).isoformat(),())
+    df=pd.DataFrame([dict(timestamp=pd.Timestamp(c["open_utc"]),**{k:c[k] for k in ("open","high","low","close","volume")}) for c in rows])
+    five=resample_timeframe(df,"5m").dataframe
+    assert filter_as_of(five,as_of=START+timedelta(minutes=4,seconds=59)).empty
+    assert len(filter_as_of(five,as_of=START+timedelta(minutes=5)))==1
+
+CID="CON.F.US.MNQ.Z26"
+def provider_store():
+    return CandleStore(active_instrument([dict(id=CID,name="MNQZ26",symbolId="F.US.MNQ",
+        activeContract=True,tickSize=.25,tickValue=.5)]))
+
+def raw(i):
+    return dict(t=(START+timedelta(minutes=i)).isoformat(),o=20000,h=20001,l=19999,c=20000,v=10)
+
+def test_reproduce_f001_provider_store_backfill():
+    s=provider_store()
+    end=START+timedelta(minutes=3)
+    s.reconcile([raw(0),raw(2)],start=START,end=end,received=end)
+    before=s.completed(end)
+    with pytest.raises(FeedError,match="completed_prefix_changed"):
+        s.reconcile([raw(1)],start=START,end=end,received=end+timedelta(seconds=1))
+    assert s.correction and s.completed(end+timedelta(seconds=1))==before
+
+def test_reproduce_f005_partial_quote():
+    s=provider_store()
+    s.ingest("GatewayQuote",[CID,dict(symbol="F.US.MNQ",timestamp=START.isoformat(),
+        lastPrice=20000,bestBid=19999.75,bestAsk=20000.25)],START)
+    t=START+timedelta(seconds=1)
+    with pytest.raises(KeyError,match="lastPrice"):
+        s.ingest("GatewayQuote",[CID,dict(symbol="F.US.MNQ",timestamp=t.isoformat(),bestBid=20000)],t)
+
+def test_reproduce_f006_trade_batch():
+    s=provider_store()
+    t=START+timedelta(seconds=1)
+    trades=[dict(symbolId="F.US.MNQ",timestamp=t.isoformat(),price=p,volume=1,type=0) for p in (20000,20000.25)]
+    with pytest.raises(FeedError,match="invalid_event_shape"):
+        s.ingest("GatewayTrade",[CID,trades],t)

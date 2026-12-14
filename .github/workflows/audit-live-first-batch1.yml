@@ -29,7 +29,7 @@ jobs:
         run: |
           git rev-parse HEAD
           test "$(git rev-parse HEAD)" = '027108f2ab62acfc59a7cb6c97bf6b51968882ec'
-          python -m pip install -r requirements.txt -r requirements-live-integration.txt
+          python -m pip install -r requirements.txt -r requirements-live-integration.txt -r requirements-live-projectx.txt
       - name: Run independent synthetic probes
         working-directory: production
         run: |
