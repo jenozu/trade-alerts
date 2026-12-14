@@ -92,7 +92,8 @@ exercises the gate and actual/practice separation only. No provider access.
   snapshot/revision events go through append_snapshot or publish. Do not infer
   lifecycle events from price; engine snapshots preserve all delivered structure,
   FVG, liquidity and confirmation fields. Feed owner must explicitly emit gap,
-  recovery and quality messages. Rollover closes prior stream; start another
+  recovery and quality messages; record_gap(session_id,start_utc=...,detected_utc=...,
+  reason=...) writes a deduplicated shared feed event. Rollover closes prior stream; start another
   session with new contract metadata. end_session records explicit terminal
   observation; normal recorder close does not end a trading session.
 - events_at/session snapshots_at/latest_snapshot_at/candles_at/bundle_at all
@@ -122,11 +123,15 @@ exercises the gate and actual/practice separation only. No provider access.
 
 SQLite recovers committed WAL transactions; uncommitted transactions disappear.
 Active-session markers survive unclean exit and generate a separate durable
-gap record on reopening. gaps_at gates detection time and optional sequence;
+gap record on reopening (even if only the session boundary committed). Newly
+appended events cannot predate the detected interruption; retries of original
+identical IDs remain idempotent. gaps_at gates detection time and optional sequence;
 recovery_state reports committed last event and latest digest-checked snapshot
 reference. No inferred missing bars. A gap indicates uncertain interval after
 last committed event, not proof that the feed lost data. Clean shutdown has no
 automatic gap; caller must report any offline feed interval before resuming.
+A crash before the first transaction commits leaves no session or active marker;
+this cannot identify a session that never durably existed.
 Recovery timestamp defaults to real UTC; injected timestamp is for synthetic
 tests. No automatic restoration of engine internal state or scenario progression.
 If invalid digest or schema, fail closed; no silent deletion or rewrite.
@@ -143,8 +148,11 @@ Synthetic tests cover initialization, lock, rollback, hard process exit, reopen,
 revisions, cutoff/sequence, digest, duplication, rollover, missing-data handling,
 actual/practice separation, shared validators and Parquet roundtrip. GitHub Actions
 runs focused contracts/storage, full main-based suite on pinned Ubuntu 22.04,
-and focused Windows 2022. Full integrated #28 regression requires a future
-coordinated branch after this review; main does not contain those drafts. No
+and focused Windows 2022. Main does not contain the integrated draft. A separate CI job overlays only
+storage files into a disposable checkout of pinned #28 bd8106d8f66fdf4e1c55dc86564662b2a88f9bbf,
+exercising the actual Orchestrator recorder seam and existing runtime suite.
+It neither merges drafts nor changes PR #28. Full cross-component integrated
+repository regression remains a coordination milestone. No
 Playwright browser needed for storage. Local clone unavailable due DNS in agent
 environment; results must be verified from actual CI. No live data, local user
 machine, performance or retention validation. Open: capture complete warmup and

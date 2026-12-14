@@ -3,7 +3,7 @@ on:
   pull_request:
     paths:
       - 'src/session_storage*'
-      - 'tests/test_session_storage.py'
+      - 'tests/test_session_storage*.py'
       - 'src/live_contracts.py'
       - '.github/workflows/verify-session-storage.yml'
   workflow_dispatch:
@@ -39,3 +39,31 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install -r requirements.txt
       - run: python -m pytest -q tests/test_session_storage.py
+  pinned-application:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    env:
+      GIT_AUTHOR_NAME: CI Fixture
+      GIT_AUTHOR_EMAIL: ci-fixture@example.invalid
+      GIT_COMMITTER_NAME: CI Fixture
+      GIT_COMMITTER_EMAIL: ci-fixture@example.invalid
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: storage
+      - uses: actions/checkout@v4
+        with:
+          ref: bd8106d8f66fdf4e1c55dc86564662b2a88f9bbf
+          path: integration
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Overlay only recording files in disposable CI checkout
+        run: |
+          cp storage/src/session_storage.py storage/src/session_storage_v1.sql integration/src/
+          cp storage/tests/test_session_storage*.py integration/tests/
+      - run: python -m pip install -r requirements.txt -r requirements-live-integration.txt playwright
+        working-directory: integration
+      - name: Pinned application and recorder compatibility
+        run: python -m pytest -q tests/test_session_storage_integration.py tests/test_live_first_runtime.py
+        working-directory: integration

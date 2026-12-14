@@ -186,7 +186,7 @@ def test_restart_and_interrupted_transaction(tmp_path):
 import os,sys,json
 from src.session_storage import SessionStorage
 from pathlib import Path
-s=json.loads(Path('tests/fixtures/live_first/ready.json').read_text())
+s=json.loads(Path('tests/fixtures/live_first/ready.json').read_text(encoding='utf-8'))
 store=SessionStorage(sys.argv[1])
 store.append_snapshot(s)
 store._db.execute('BEGIN IMMEDIATE')
@@ -206,7 +206,10 @@ os._exit(0)
         assert len(store.gaps_at(sid,later(10)))==1
         store.append_snapshot(s)
         assert store.verify(sid)=={"events":1,"snapshots":1}
-        store.append_snapshot(revised(s))
+        with pytest.raises(RecordingError,match="predates detected"):
+            store.append_snapshot(revised(s))
+        v=revised(s); v["analysis_at_utc"]=later(15)
+        store.append_snapshot(v)
     with SessionStorage(tmp_path,recovery_at_utc=later(20)) as store:
         assert len(store.recovery_state(sid)["gaps"])==1
 
@@ -281,3 +284,25 @@ def test_snapshot_event_digest_mismatch_rolls_back(tmp_path):
         e["details"]["snapshot_digest"]=digest(s)
         store.append_snapshot(s,e)
         assert store.verify(sid)=={"events":1,"snapshots":1}
+
+def test_explicit_gap_is_not_backdated_and_deduplicates(tmp_path):
+    with SessionStorage(tmp_path) as store:
+        sid=open_synthetic(store)
+        ref=store.record_gap(sid,start_utc=T,detected_utc=later(10),reason="feed lost")
+        assert store.record_gap(sid,start_utc=T,detected_utc=later(10),reason="feed lost")==ref
+        assert store.events_at(sid,T)==[]
+        events=store.events_at(sid,later(10))
+        assert len(events)==1 and json.loads(events[0]["details"]["message"])["type"]=="recording_gap"
+        assert store.candles_at(sid,later(10))==[]
+
+def test_all_six_timeframes_and_analysis_lifecycle_preserved(tmp_path):
+    from tests.fixtures.live_first.generate import history, session_snapshots
+    states=session_snapshots("bullish_reversal",history("bullish_reversal"))
+    with SessionStorage(tmp_path) as store:
+        for s in states:
+            store.append_snapshot(s)
+        sid=states[0]["session_id"]
+        for k,s in enumerate(states):
+            assert store.snapshots_at(sid,s["analysis_at_utc"])==states[:k+1]
+        assert set(states[-1]["timeframes"])=={"1m","5m","15m","30m","1h","4h"}
+        assert store.verify(sid)=={"events":len(states),"snapshots":len(states)}

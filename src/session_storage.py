@@ -140,11 +140,11 @@ class SessionStorage:
             for row in self._db.execute("SELECT session_id FROM active_sessions").fetchall():
                 sid = row["session_id"]
                 event = self._last_event(sid)
-                if event:
-                    self._db.execute(
-                        "INSERT INTO gaps(session_id,after_sequence,last_known,detected,reason) VALUES(?,?,?,?,?)",
-                        (sid, event["sequence"], event["available"], max(detected,event["available"]),
-                         "unclean_recorder_shutdown"))
+                last_known = event["available"] if event else self._session(sid)["opened_at"]
+                self._db.execute(
+                    "INSERT INTO gaps(session_id,after_sequence,last_known,detected,reason) VALUES(?,?,?,?,?)",
+                    (sid, event["sequence"] if event else 0, last_known, max(detected,last_known),
+                     "unclean_recorder_shutdown"))
             self._db.execute("DELETE FROM active_sessions")
 
     def _allowed(self, instrument):
@@ -173,6 +173,7 @@ class SessionStorage:
         else:
             self._db.execute("INSERT INTO sessions VALUES(?,?,?,?,?,?)",
                              (sid,canonical_bytes(inst),date,stamp(at),origin,dataset))
+            self._touch(sid)
         return inst
 
     def start_session(self, session_id, instrument, trading_date, available_at_utc,
@@ -228,6 +229,9 @@ class SessionStorage:
             return e["event_id"]
         at, kind, detail = stamp(e["available_at_utc"]),e["kind"],e["details"]
         check(at >= session["opened_at"], "event before session recording boundary")
+        gap = self._one("SELECT max(detected) AS detected FROM gaps WHERE session_id=?", (sid,))
+        check(gap["detected"] is None or at >= gap["detected"],
+              "event availability predates detected recording interruption")
         check(not self._one("SELECT 1 FROM session_ends WHERE session_id=?", (sid,)),
               "session closed")
         last = self._last_event(sid)
@@ -334,11 +338,11 @@ class SessionStorage:
         with self._transaction():
             return self._append_candle(session_id,candle,available_at_utc)
 
-    def _prepare_snapshot(self, snapshot):
+    def _prepare_snapshot(self, snapshot, opened_at=None):
         s = validate_snapshot(snapshot)
         prov = s["provenance"]
         self._ensure_session(s["session_id"],s["instrument"],s["session_et"]["trading_date"],
-                             s["analysis_at_utc"],prov["analysis_origin"],prov["dataset_id"])
+                             opened_at or s["analysis_at_utc"],prov["analysis_origin"],prov["dataset_id"])
         return s
 
     def _append_snapshot(self, s, event=None):
@@ -378,7 +382,7 @@ class SessionStorage:
     def append_snapshot(self, snapshot, event=None):
         """Canonical immutable snapshot and publication event in a single transaction."""
         with self._transaction():
-            s = self._prepare_snapshot(snapshot)
+            s = self._prepare_snapshot(snapshot,event["available_at_utc"] if event else None)
             return self._append_snapshot(s,event)
 
     def publish(self, bundle):
@@ -431,6 +435,24 @@ class SessionStorage:
             self._append_snapshot(s)
             if old is None:
                 self._db.execute("INSERT INTO bundle_extras VALUES(?,?,?)",(ref,raw,digest(extras)))
+
+    def record_gap(self, session_id, *, start_utc, detected_utc, reason):
+        """Explicit producer-reported uncertain interval; never fabricate missing bars."""
+        start, detected = stamp(start_utc), stamp(detected_utc)
+        check(start <= detected and isinstance(reason,str) and bool(reason.strip()),
+              "invalid recording gap")
+        with self._transaction():
+            session = self._session(session_id)
+            ref = "gap:"+digest([session_id,start,detected,reason])
+            existing = self._one("SELECT * FROM events WHERE event_id=?", (ref,))
+            if existing:
+                decode(existing)
+                return ref
+            message = canonical_bytes(dict(type="recording_gap",start_utc=start,
+                                      detected_utc=detected,reason=reason)).decode()
+            e = self._make_event(session_id,json.loads(session["instrument"]),"feed",detected,
+                                 {"message":message},event_id=ref,occurred=start)
+            return self._append_event(e)
 
     def end_session(self, session_id, available_at_utc):
         """Explicit terminal boundary; a recorder close is not a trading-session end."""
