@@ -58,7 +58,8 @@ def test_session_cutoff_and_guided_only(workspace):
     response=c.get("/api/workspace/sessions/"+sid,params={"cutoff_utc":at(0),"timeframe":"1m"})
     assert response.status_code==200,response.text
     data=response.json()["data"]
-    assert len(data["timeline"])==1
+    assert len([x for x in data["timeline"] if x["kind"]=="snapshot"])==1
+    assert all(x["available_at_utc"]<=at(0).replace("+00:00",".000000+00:00") for x in data["timeline"])
     assert all(b["completed"] for b in data["candles"])
     guided="/api/workspace/guided"
     assert c.post(guided,json={"action":"start","session_id":sid,"mode":"blind"}).status_code==422
@@ -127,3 +128,19 @@ def test_manual_journal_and_csv(workspace):
     p=c.post(url+"/csv/preview",json={**csv,**common}).json()["data"]
     assert all(row["status"]=="duplicate" for row in p["preview"]["rows"])
     assert c.post(url+"/notes",json={**common,"text":"Distraction reported","observations":["distraction_during_execution"],"confirm":True}).status_code==200
+
+def test_session_sequence_and_explicit_hindsight(workspace):
+    w,c=workspace
+    sid=w.store.sessions_at(at(0))[0]["session_id"]
+    url="/api/workspace/sessions/"+sid
+    base=c.get(url,params={"cutoff_utc":at(0),"category":"replay"}).json()["data"]
+    candle=next(x for x in base["timeline"] if x["kind"]=="candle")
+    early=c.get(url,params={"cutoff_utc":candle["available_at_utc"],"through_sequence":candle["sequence"],"category":"replay"})
+    assert early.status_code==200,early.text
+    assert early.json()["data"]["snapshot"] is None
+    assert c.get(url,params={"cutoff_utc":at(5),"through_sequence":candle["sequence"]}).status_code==422
+    assert c.post(url+"/hindsight",json={"cursor_utc":at(0),"horizon_utc":at(240),"category":"replay"}).status_code==422
+    later=c.post(url+"/hindsight",json={"cursor_utc":at(0),"horizon_utc":at(240),"category":"replay","confirm":True})
+    assert later.status_code==200,later.text
+    assert later.json()["data"]["label"].startswith("HINDSIGHT ONLY")
+    assert later.json()["data"]["candle_count"]>base["candle_count"]
