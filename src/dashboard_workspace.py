@@ -298,6 +298,7 @@ def detail(request: Request, trade_id: str, category: Category, cutoff_utc: str)
     w, at = workspace(request), cutoff(cutoff_utc)
     def run():
         with w.store._mutex:
+            w.budget(category=category)
             t = w.trade(trade_id, category, at)
             return {"trade": t, "history": w.journal.history(trade_id, cutoff_utc=at),
                     "decision_snapshots": {k: w.journal.decision_snapshot(trade_id,k,cutoff_utc=at)
@@ -334,8 +335,11 @@ def sessions(request: Request, cutoff_utc: str,
              offset: int = Query(0, ge=0, le=100000), limit: int = Query(50, ge=1, le=100)):
     w, at = workspace(request), cutoff(cutoff_utc)
     def run():
-        rows = w.store.sessions_at(at)
-        return {"total": len(rows), "items": rows[offset:offset+limit]}
+        with w.store._mutex:
+            n=w.store._one("SELECT count(*) FROM (SELECT 1 FROM sessions WHERE opened_at<=? LIMIT 5001)",(at,))[0]
+            if n>5000: raise HTTPException(413,"Session index exceeds interactive budget")
+            rows = w.store.sessions_at(at)
+            return {"total": len(rows), "items": rows[offset:offset+limit]}
     return Envelope(cutoff_utc=at,data=w.call(run))
 
 
@@ -577,7 +581,7 @@ def mutation(request, trade_id, body, action):
         with w.store._mutex:
             record_revision(w,trade_id,body)
             result = action(w.journal)
-            return {"trade_id":trade_id,"record_id":result}
+            return {"trade_id":trade_id,"record_id":w.journal.history(trade_id)[-1]["record_id"],"action_result_id":result}
     return Envelope(category=body.category,data=w.call(run))
 
 

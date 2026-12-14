@@ -103,7 +103,7 @@ def create_app(mode="synthetic", *, subscription=None, gaps=(), interval=1, work
     def health():
         v=publication.get()
         w=getattr(app.state,"workspace",None)
-        return {"mode":mode,"status":v["status"],"read_only":True,"persistent_recording":bool(w and w.recording_status=="enabled"),"recording_status":w.recording_status if w else "disabled"}
+        return {"mode":mode,"status":v["status"],"read_only":True,"persistent_recording":bool(w and w.recording_status=="enabled"),"recording_status":w.recording_status if w else ("unavailable" if record_synthetic else "disabled")}
     dist=Path(__file__).resolve().parents[1]/"dashboard"/"dist"
     if (dist/"assets").is_dir(): app.mount("/assets",StaticFiles(directory=dist/"assets"),name="assets")
     @app.get("/")

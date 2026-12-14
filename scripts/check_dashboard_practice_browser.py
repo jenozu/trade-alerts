@@ -23,7 +23,7 @@ with sync_playwright() as p:
     else:
         click("Start practice attempt")
         expect(page.get_by_text("independent",exact=True)).to_be_visible()
-        expect(page.get_by_text("No analysis publication available at this cursor.",exact=True)).to_be_visible()
+        expect(page.get_by_text("Assistant analysis intentionally hidden in blind mode.",exact=True)).to_be_visible()
         page.get_by_label("Planned entry").fill("20004")
         page.get_by_label("Planned stop").fill("19990")
         page.get_by_label("Planned contracts").fill("2")
@@ -31,7 +31,7 @@ with sync_playwright() as p:
         click("Create simulated plan")
         click("Submit simulated order")
         click("Step candle")
-        expect(page.get_by_text("No analysis publication available at this cursor.",exact=True)).to_be_visible()
+        expect(page.get_by_text("Assistant analysis intentionally hidden in blind mode.",exact=True)).to_be_visible()
         snap("10-blind-practice")
         click("Guided mode")
         expect(page.get_by_text("assisted",exact=True)).to_be_visible()
