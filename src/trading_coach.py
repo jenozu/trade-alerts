@@ -11,8 +11,9 @@ from .live_contracts import canonical_bytes, digest
 from .performance_analytics import PerformanceAnalytics, period_key
 from .session_storage import stamp, now
 from .trading_journal import CATEGORIES, OBSERVATIONS
+from .coach_education import explain_snapshot, confirmation_progress, educational_package, explain_with_ai
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 STATUSES = {
     "consistent_with_plan": "CONSISTENT WITH PLAN",
     "confirmed_deviation": "CONFIRMED DEVIATION",
@@ -63,7 +64,7 @@ def context(snapshot):
     if snapshot is None:
         return None
     return {k: snapshot[k] for k in (
-        "snapshot_id", "session_id", "as_of_utc", "analysis_at_utc",
+        "snapshot_id", "session_id", "sequence", "revision", "schema_version", "as_of_utc", "analysis_at_utc",
         "instrument", "provenance", "timeframes", "htf_context", "ltf_momentum",
         "alignment", "levels", "liquidity", "fair_value_gaps", "draw_on_liquidity",
         "preferred_scenario", "alternative_scenario", "setup_state", "warnings",
@@ -144,7 +145,8 @@ class TradingCoach:
                           else None)
             decisions.append(dict(decision_id=decision_id, association=link,
                                   snapshot=context(s), user_viewed=None,
-                                  contemporaneous_plan=known_plan))
+                                  contemporaneous_plan=known_plan,
+                                  education=explain_snapshot(s, phase="decision_time")))
         # Resolve fill IDs to actual journal records (including corrections).
         ref_times = {r["record_id"]: r["recorded_at"] for r in records}
         ref_times.update({f["fill_id"]: f["executed_at"] for f in t["fills"]})
@@ -228,8 +230,10 @@ class TradingCoach:
                         (s["analysis_origin"]=="engine_recorded" and
                          s["instrument"]["data_source"]!="synthetic"),
                         "actual review requires recorded market context")
-                market.append(dict(session=s, snapshots=[context(x) for x in
-                    self.storage.snapshots_at(sid,cutoff)]))
+                snapshots = self.storage.snapshots_at(sid,cutoff)
+                market.append(dict(session=s, snapshots=[context(x) for x in snapshots],
+                    education=[explain_snapshot(x,phase="hindsight") for x in snapshots],
+                    confirmation_progress=confirmation_progress(snapshots)))
             trend = self._trends(reviews)
             return dict(schema_version=VERSION, category=category, cutoff_utc=cutoff,
                 period=period, key=key, analytics=summary, trades=reviews,
@@ -287,7 +291,9 @@ class TradingCoach:
             require(digest(g)==row[1], "goal integrity mismatch")
             # Only trades whose entry follows the goal definition.
             eligible = [r for r in reviews if r["outcome"]["metrics"]["entry_at"]
-                        and stamp(r["outcome"]["metrics"]["entry_at"])>=g["recorded_at"]]
+                        and stamp(r["execution_review"]["journal_records"][0]["recorded_at"]
+                                  if category=="replay" else r["outcome"]["metrics"]["entry_at"])
+                        >=g["recorded_at"]]
             trend = self._trends(eligible)
             result.append(dict(goal=g, sample_size=len(eligible),
                 evidence=trend["assessments"][g["rule_id"]] if g["rule_id"] else
@@ -334,6 +340,20 @@ class TradingCoach:
                 "SELECT review_id FROM coach_reviews WHERE category=? AND scope=? AND subject=? ORDER BY generated_at,review_id",
                 (category,scope,subject)).fetchall()
             return [self.get_review(r[0],category=category) for r in rows]
+
+    def educational_package(self, review):
+        return educational_package(review)
+
+    def explain(self, review, adapter=None, *, approved=False):
+        return explain_with_ai(educational_package(review), adapter, approved=approved)
+
+    def replay_attempt_review(self, practice, *, reveal_future=False):
+        from .coach_replay import review_attempt
+        return review_attempt(self, practice, reveal_future=reveal_future)
+
+    def replay_progress(self, practices, *, reveal_future=False):
+        from .coach_replay import practice_progress
+        return practice_progress(self, practices, reveal_future=reveal_future)
 
     def practice_review(self, trade_id, *, cutoff_utc):
         r = self.trade_review(trade_id,category="replay",cutoff_utc=cutoff_utc)

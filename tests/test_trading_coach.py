@@ -127,3 +127,71 @@ def test_reject_future_snapshot_even_if_adapter_tampered(setup,monkeypatch):
     monkeypatch.setattr(j,"decision_snapshot",future)
     with pytest.raises(ValueError,match="future decision evidence"):
         c.practice_review(t,cutoff_utc=later(60))
+
+def test_contextual_education_missing_and_recorded(setup):
+    from src.coach_education import explain_snapshot
+    j,c,clock=setup
+    s=ready()
+    items={e["concept"]:e for e in explain_snapshot(s,phase="decision_time")}
+    assert items["htf"]["facts"][0]["htf"]==s["htf_context"]
+    assert items["snr"]["facts"][0]["value"]==0
+    assert items["sweep"]["status"]=="insufficient_evidence"
+    assert items["retest"]["facts"][0]["recorded_status"]=="outstanding"
+    assert items["displacement"]["facts"][0]["recorded_status"]=="completed"
+    assert all(e["status"]=="insufficient_evidence" for e in explain_snapshot(None,phase="decision_time"))
+    s["timeframes"]["1m"]["snr"]["completed"]=False
+    assert next(e for e in explain_snapshot(s,phase="decision_time") if e["concept"]=="snr")["status"]=="insufficient_evidence"
+
+def test_contextual_future_observation_and_reconstruction():
+    from src.coach_education import explain_snapshot
+    s=ready()
+    s["observations"]=[dict(id="future",kind="liquidity_sweep",description="future",
+                            completed=True,observed_at_utc=later(2),available_at_utc=later(2))]
+    x=explain_snapshot(s,phase="decision_time")
+    assert next(e for e in x if e["concept"]=="sweep")["status"]=="insufficient_evidence"
+    s["provenance"]["analysis_origin"]="engine_reconstructed"
+    assert all(e["phase"]=="reconstructed" for e in explain_snapshot(s,phase="decision_time"))
+
+def test_confirmation_publication_progression():
+    from src.coach_education import confirmation_progress
+    from copy import deepcopy
+    s=ready()
+    n=deepcopy(s)
+    n["snapshot_id"]="later"
+    n["revision"]=1
+    n["preferred_scenario"]["confirmations"][1]["status"]="completed"
+    p=confirmation_progress([s,n])
+    assert p[0]["before"]["status"]=="outstanding" and p[0]["phase"]=="hindsight"
+    assert p[0]["after"]["snapshot_id"]=="later"
+
+@pytest.mark.parametrize("field,value",[
+    ("text","guaranteed profit"),("evidence_ids",["unknown"]),
+    ("phase","decision_time"),("uncertainty","certain"),("reflection","new trade signal")])
+def test_structured_ai_rejects_claims(setup,field,value):
+    j,c,clock=setup
+    t,_=make(j,clock,2)
+    r=c.trade_review(t,category="actual",cutoff_utc=later(60))
+    def unsupported(p):
+        item=p["items"][0]
+        item[field]=value
+        return {"items":[item]}
+    result=c.explain(r,unsupported,approved=True)
+    assert result["status"]=="adapter_failed"
+    assert result["items"]==c.educational_package(r)["items"]
+
+def test_structured_ai_personalization_and_privacy(setup):
+    j,c,clock=setup
+    t,_=make(j,clock)
+    j.add_note(t,text="private note not transmitted",observations=["distraction_during_execution"])
+    r=c.trade_review(t,category="actual",cutoff_utc=later(60))
+    def provider(p):
+        assert "private note not transmitted" not in str(p)
+        item=next(i for i in p["items"] if "distraction_during_execution" in i["text"])
+        return {"items":[item]}
+    assert c.explain(r,provider)["status"]=="deterministic"
+    answer=c.explain(r,provider,approved=True)
+    assert answer["status"]=="validated_explanation"
+    assert "Self-reported" in answer["items"][0]["uncertainty"]
+    def fail(_):
+        raise TimeoutError()
+    assert c.explain(r,fail,approved=True)["status"]=="adapter_failed"

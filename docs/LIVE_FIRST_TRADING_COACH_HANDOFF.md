@@ -58,3 +58,40 @@ required before claiming completion. This draft is not acceptance-certified.
 
 Synthetic demo: python -m examples.live_first_trading_coach
 The decision-time plan is shown only if recorded by the linked decision timestamp; a plan known by fill time is not necessarily known earlier.
+
+## Continuation checkpoint (v1.1)
+Core coach still branches from merged #29–31. Replay adapter imports only on
+explicit invocation. PR32 exact verified head 6b313660862ed99d1d276ccbcb70cb23a11ddc25
+is overlaid into disposable CI checkouts (four source/test/example files);
+no branch merge or copied replay code in PR33. Once replay is merged, use its
+normal modules. See LIVE_FIRST_TRADING_COACH_TRACEABILITY.md for full audit.
+
+    coach.replay_attempt_review(practice, reveal_future=True)
+    coach.replay_progress([practice1, practice2], reveal_future=True)
+    coach.explain(review) # deterministic
+    coach.explain(review, adapter=mock_or_provider, approved=True)
+
+Practice objects must belong to the same store and already be in review mode.
+Explicit future reveal permanently disables new practice decisions. Never expose
+this API during blind/guided play. Historical decision snapshots are sequence
+bounded by PR32; wall-clock journal cutoff is separate. Reveal history uses
+digest-verified read-only replay_checkpoints_v1 (pinned private seam because
+PR32 has no public reveal history accessor). No arbitrary historical wall-clock
+cutoff for attempts (checkpoint schema lacks recorded_at). Assumed stop-first
+candidates are separate and excluded from metrics. Practice original plan is
+known before simulated order submission even though the journal timestamp is
+wall-clock. Quantitative plan checks use analytics values, not new financial
+calculations. Practice goals use journal creation time as proxy for practice
+plan creation; explicit cohort and repeated/assisted labels preserved.
+
+Contextual education uses published evidence kinds, completed SNR and
+confirmation status, never derives market events. Missing concepts explicitly
+marked. Session confirmation changes are hindsight publications, including
+revisions. Structured AI input is a deterministic catalog of grounded sentences,
+references, phase, uncertainty and reflection prompts; provider may prioritize
+and order them. Reject extra fields, unknown references or any rewritten claim
+including uncertainty. Free prose not accepted because semantic verification is
+not reliable. Raw user notes not sent by this interface; explicit approval is
+required before invoking any provider. No external provider enabled.
+
+Final-head validation: see PR #33 CI. No tests claimed passed until observed.

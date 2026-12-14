@@ -3,6 +3,10 @@ on:
   pull_request:
     paths:
       - 'src/trading_coach.py'
+      - 'src/coach_*.py'
+      - 'tests/test_coach_replay.py'
+      - 'docs/LIVE_FIRST_TRADING_COACH_HANDOFF.md'
+      - 'docs/LIVE_FIRST_TRADING_COACH_TRACEABILITY.md'
       - 'tests/test_trading_coach.py'
       - '.github/workflows/verify-trading-coach.yml'
   workflow_dispatch:
@@ -26,8 +30,16 @@ jobs:
       - run: python -m pytest -q tests/test_trading_coach.py
       - run: python -m pytest -q tests/test_performance_analytics.py tests/test_trading_journal.py tests/test_session_storage.py tests/test_live_contracts.py
       - run: python -m examples.live_first_trading_coach
-      - name: Full repository regression
-        if: always()
+      - name: Standalone regression without replay
+        run: python -m pytest -q
+      - name: Overlay verified replay source (CI only)
+        shell: bash
+        run: |
+          git fetch --no-tags origin 6b313660862ed99d1d276ccbcb70cb23a11ddc25
+          git checkout 6b313660862ed99d1d276ccbcb70cb23a11ddc25 -- src/blind_practice.py src/market_replay.py tests/test_market_replay.py examples/live_first_market_replay.py
+      - name: Combined focused compatibility
+        run: python -m pytest -q tests/test_trading_coach.py tests/test_coach_replay.py tests/test_market_replay.py tests/test_performance_analytics.py tests/test_trading_journal.py tests/test_session_storage.py tests/test_live_contracts.py
+      - name: Full combined repository regression
         run: python -m pytest -q
   windows:
     runs-on: windows-2022
@@ -39,3 +51,9 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install -r requirements.txt
       - run: python -m pytest -q tests/test_trading_coach.py tests/test_performance_analytics.py tests/test_trading_journal.py tests/test_session_storage.py
+      - name: Overlay verified replay source (CI only)
+        shell: bash
+        run: |
+          git fetch --no-tags origin 6b313660862ed99d1d276ccbcb70cb23a11ddc25
+          git checkout 6b313660862ed99d1d276ccbcb70cb23a11ddc25 -- src/blind_practice.py src/market_replay.py tests/test_market_replay.py examples/live_first_market_replay.py
+      - run: python -m pytest -q tests/test_trading_coach.py tests/test_coach_replay.py tests/test_market_replay.py tests/test_performance_analytics.py tests/test_trading_journal.py tests/test_session_storage.py
