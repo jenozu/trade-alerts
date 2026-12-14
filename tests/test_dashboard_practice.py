@@ -22,6 +22,8 @@ def test_isolated_practice_visibility_execution_and_restart(tmp_path):
         assert v["exposure"]=="independent"
         assert v["view"]["analysis"] is None
         assert command(c,"review",attempt_id=aid,confirm=True).status_code==422
+        assert command(c,"hindsight",attempt_id=aid,confirm=True).status_code==422
+        assert command(c,"review_history",attempt_id=aid,confirm=True).status_code==422
         assert command(c,"seek",attempt_id=aid,cursor_utc="2026-12-10T14:32:00Z").status_code==422
         assert command(c,"submit",attempt_id="wrong",quantity=1,confirm=True).status_code==422
         assert command(c,"plan",attempt_id=aid,direction="long",entry="20004",stop="19990",quantity=2,targets=[["20010",1]],confirm=True).status_code==200
@@ -46,7 +48,12 @@ def test_isolated_practice_visibility_execution_and_restart(tmp_path):
         assert command(c,"blind",attempt_id=aid).status_code==422
         assert command(c,"submit",attempt_id=aid,quantity=1,confirm=True).status_code==422
         assert command(c,"review",attempt_id=aid,confirm=True).status_code==200
-        assert command(c,"save_review",attempt_id=aid,confirm=True).status_code==200
+        saved=command(c,"save_review",attempt_id=aid,confirm=True)
+        assert saved.status_code==200,saved.text
+        rid=saved.json()["review"]["review_id"]
+        assert command(c,"hindsight",attempt_id=aid,confirm=True).json()["hindsight"]["snapshots"]
+        assert command(c,"review_history",attempt_id=aid,confirm=True).json()["review_history"][0]["review_id"]==rid
+        assert command(c,"load_review",attempt_id=aid,confirm=True,review_id=rid).json()["review"]["review_id"]==rid
         v=command(c,"start",session_id=s["session_id"],confirm=True).json()
         assert v["exposure"]=="repeated"
         assert command(c,"resume",attempt_id=aid).status_code==422

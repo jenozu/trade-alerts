@@ -51,6 +51,7 @@ def create_app(mode="synthetic", *, subscription=None, gaps=(), interval=1, work
                         clocks=(store.last_event,store.last_trade,store.last_trade_time)
                         view['provider_expires_utc']=(min(clocks)+timedelta(seconds=manager.receipt_age)).isoformat() if all(clocks) else None
                     runtime.consume(view)
+                if recorder is not None: recorder.observe(publication.get())
                 stop.wait(interval)
         except Exception as exc:
             publication.set(dict(mode=mode,status="runtime_failed:"+type(exc).__name__,bundle=None))

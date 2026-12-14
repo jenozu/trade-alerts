@@ -17,6 +17,7 @@ from src.market_replay import MarketReplay
 from src.blind_practice import BlindPractice
 from src.trading_coach import TradingCoach
 from src.trading_journal import TradingJournal
+from src.dashboard_projections import ReplayProjection
 
 Qty = conint(strict=True, ge=1, le=1000)
 Frame = Literal["1m","5m","15m","30m","1h","4h"]
@@ -25,7 +26,7 @@ Frame = Literal["1m","5m","15m","30m","1h","4h"]
 class Command(BaseModel):
     action: Literal["start","resume","view","play","pause","step","event","advance",
                     "seek","reset","timeframe","speed","guided","blind","reveal",
-                    "plan","submit","cancel","stop","note","finish","review","save_review","history"]
+                    "plan","submit","cancel","stop","note","finish","review","save_review","history","hindsight","review_history","load_review"]
     attempt_id: Optional[str] = Field(default=None,max_length=100)
     session_id: Optional[str] = Field(default=None,max_length=200)
     cursor_utc: Optional[str] = Field(default=None,max_length=64)
@@ -46,6 +47,7 @@ class Command(BaseModel):
     order_id: Optional[str] = Field(default=None,max_length=200)
     confirm: bool = False
     parent_id: Optional[str] = Field(default=None,max_length=200)
+    review_id: Optional[str] = Field(default=None,max_length=200)
 
     class Config:
         extra="forbid"
@@ -54,9 +56,11 @@ class Command(BaseModel):
 class Response(BaseModel):
     attempt_id: Optional[str] = None
     exposure: Optional[Literal["independent","assisted","repeated","review"]] = None
-    view: Optional[dict] = None
+    view: Optional[ReplayProjection] = None
     review: Optional[dict] = None
     history: Optional[list[dict]] = None
+    hindsight: Optional[dict] = None
+    review_history: Optional[list[dict]] = None
 
 
 class IsolatedPractice:
@@ -198,6 +202,22 @@ class IsolatedPractice:
                 p.pause()
                 p.set_mode("review")
                 p.review(reveal_future=True,reveal_actual=False)
+            elif a in ("hindsight","review_history","load_review"):
+                if not c.confirm or not p._state["hindsight"] or p.view()["mode"]!="review":
+                    raise ValueError("Finish attempt before accessing hindsight")
+                response=self.project()
+                if a=="hindsight":
+                    revealed=p.review(reveal_future=True,reveal_actual=False)["hindsight"]
+                    revealed["candles"]=revealed["candles"][-240:]
+                    revealed["snapshots"]=revealed["snapshots"][-100:]
+                    response.hindsight=revealed
+                elif a=="review_history":
+                    response.review_history=[{k:v for k,v in x.items() if k!="body"} for x in self.coach.history(category="replay",scope="practice",subject=p.attempt_id)[-100:]]
+                else:
+                    review=self.coach.get_review(c.review_id,category="replay")
+                    if review["scope"]!="practice" or review["subject"]!=p.attempt_id: raise ValueError("Review belongs to a different attempt")
+                    response.review=review
+                return response
             elif a in ("review","save_review"):
                 if not c.confirm or not p._state["hindsight"] or p.view()["mode"]!="review":
                     raise ValueError("Finish attempt before explicit coaching review")
@@ -225,6 +245,11 @@ def create_practice_app(directory):
         origin=request.headers.get("origin")
         if origin and origin!=str(request.base_url).rstrip("/"):
             return JSONResponse({"detail":"Same-origin only"},status_code=403)
+        if request.method=="POST":
+            try: length=int(request.headers.get("content-length","-1"))
+            except ValueError: length=-1
+            if length<0 or length>64000:
+                return JSONResponse({"detail":"Bounded JSON command required"},status_code=413,headers={"Cache-Control":"no-store"})
         response=await call_next(request)
         response.headers["Cache-Control"]="no-store"
         return response

@@ -8,6 +8,7 @@ from uuid import uuid4
 from hashlib import sha256
 import json
 from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, conint, StrictStr
 from src.session_storage import SessionStorage, RecordingError, stamp, now
 from src.trading_journal import TradingJournal, OBSERVATIONS
@@ -17,6 +18,7 @@ from src.performance_analytics import PerformanceAnalytics, summarize
 from src.trading_coach import RULES
 from src.live_contracts import canonical_bytes,digest
 from src.market_replay import MarketReplay
+from src.dashboard_projections import JournalPage,JournalDetail,AnalyticsProjection,ReplayProjection
 
 Category = Literal["actual", "hypothetical", "replay"]
 Frame = Literal["1m", "5m", "15m", "30m", "1h", "4h"]
@@ -28,6 +30,18 @@ class Envelope(BaseModel):
     category: Optional[Category] = None
     data: dict
 
+
+class JournalEnvelope(Envelope):
+    data:JournalPage
+
+class JournalDetailEnvelope(Envelope):
+    data:JournalDetail
+
+class AnalyticsEnvelope(Envelope):
+    data:AnalyticsProjection
+
+class GuidedEnvelope(Envelope):
+    data:ReplayProjection
 
 class ExecutionMarker(BaseModel):
     trade_id: str
@@ -141,8 +155,9 @@ class Workspace:
             planned_entry=20004, planned_stop=19990, planned_quantity=2,
             planned_targets=[20010, 20012], setup="sweep_retest",
             reasoning="Synthetic manual example; not an independent practice attempt")
-        self.journal.add_fill(t, side="buy", quantity=2, executed_at=at(60),
+        first=self.journal.add_fill(t, side="buy", quantity=2, executed_at=at(60),
                               price=20005, commission="0.50", fees="0.20")
+        self.journal.associate(t,decision_id=first,decision_at=at(0),session_id=sid,snapshot_id=s["snapshot_id"])
         self.journal.add_fill(t, side="sell", quantity=1, executed_at=at(120),
                               price=20007, commission="0.25", fees="0.10")
         self.journal.add_fill(t, side="sell", quantity=1, executed_at=at(180),
@@ -253,7 +268,7 @@ def status(request: Request):
         "reason": None if w else "Configure a private local workspace directory"})
 
 
-@router.get("/journal", response_model=Envelope)
+@router.get("/journal", response_model=JournalEnvelope)
 def journal(request: Request, category: Category, cutoff_utc: str,
             offset: int = Query(0, ge=0, le=100000), limit: int = Query(25, ge=1, le=100)):
     w, at = workspace(request), cutoff(cutoff_utc)
@@ -261,10 +276,10 @@ def journal(request: Request, category: Category, cutoff_utc: str,
         w.budget(category=category)
         rows = w.journal.list(category=category, cutoff_utc=at)
         return {"total": len(rows), "offset": offset, "items": rows[offset:offset+limit]}
-    return Envelope(category=category, cutoff_utc=at, data=w.call(run))
+    return JournalEnvelope(category=category, cutoff_utc=at, data=w.call(run))
 
 
-@router.get("/journal/{trade_id}", response_model=Envelope)
+@router.get("/journal/{trade_id}", response_model=JournalDetailEnvelope)
 def detail(request: Request, trade_id: str, category: Category, cutoff_utc: str):
     w, at = workspace(request), cutoff(cutoff_utc)
     def run():
@@ -273,10 +288,10 @@ def detail(request: Request, trade_id: str, category: Category, cutoff_utc: str)
             return {"trade": t, "history": w.journal.history(trade_id, cutoff_utc=at),
                     "decision_snapshots": {k: w.journal.decision_snapshot(trade_id,k,cutoff_utc=at)
                         for k in t["decisions"]}}
-    return Envelope(category=category, cutoff_utc=at, data=w.call(run))
+    return JournalDetailEnvelope(category=category, cutoff_utc=at, data=w.call(run))
 
 
-@router.get("/analytics", response_model=Envelope)
+@router.get("/analytics", response_model=AnalyticsEnvelope)
 def analytics(request: Request, category: Category, cutoff_utc: str,
               date_from: Optional[date] = None, date_to: Optional[date] = None,
               direction: Optional[Literal["long", "short"]] = None,
@@ -297,7 +312,7 @@ def analytics(request: Request, category: Category, cutoff_utc: str,
             report["row_count"] = len(report["rows"])
             report["rows"] = report["rows"][:100]
             return {"report": report, "series": series}
-    return Envelope(category=category,cutoff_utc=at,data=w.call(run))
+    return AnalyticsEnvelope(category=category,cutoff_utc=at,data=w.call(run))
 
 
 @router.get("/sessions", response_model=Envelope)
@@ -406,14 +421,14 @@ def coach_period(request: Request, category: Category, cutoff_utc: str,
     return Envelope(category=category,cutoff_utc=at,data=w.call(run))
 
 
-@router.post("/guided", response_model=Envelope)
+@router.post("/guided", response_model=GuidedEnvelope)
 def guided(request: Request, command: GuidedCommand):
     # Reject cross-origin browser requests; no CORS or credentialed remote access.
     origin = request.headers.get("origin")
     if origin and origin != str(request.base_url).rstrip("/"):
         raise HTTPException(403, "Same-origin request required")
     w = workspace(request)
-    return Envelope(data=w.call(lambda:w.guided(command)))
+    return GuidedEnvelope(data=w.call(lambda:w.guided(command)))
 
 
 class StrictBody(BaseModel):
@@ -530,6 +545,7 @@ def manual_category(w, category, trade_id=None):
 
 def record_revision(w, trade_id, body):
     manual_category(w,body.category,trade_id)
+    w.budget(category=body.category)
     t = w.trade(trade_id,body.category,now())
     history = w.journal.history(trade_id)
     if history[-1]["record_id"] != body.expected_record_id:
@@ -605,6 +621,7 @@ def associate(request: Request,trade_id: str,body: AssociationFields):
 
 
 def csv_options(body):
+    if len(body.content.encode("utf-8"))>1000000: raise HTTPException(413,"CSV exceeds 1 MB UTF-8")
     return body.dict(include={"mapping","source","scope","zone","timestamp_format","delimiter"})
 
 
@@ -738,6 +755,8 @@ class SyntheticRecorder:
     """Borrowed app-owned writer; synthetic-only, isolated from publication failures."""
     def __init__(self,workspace):
         self.workspace=workspace
+        self.last=None
+        self.interrupted=False
         workspace.recording_status="enabled"
 
     def publish(self,bundle):
@@ -746,9 +765,21 @@ class SyntheticRecorder:
             if bundle["snapshot"]["instrument"]["data_source"]!="synthetic":
                 raise ValueError("Non-synthetic recording forbidden")
             self.workspace.store.publish(bundle)
+            snap=bundle["snapshot"]
+            self.last=(snap["session_id"],snap["analysis_at_utc"])
+            self.interrupted=False
         except Exception:
             # No provider payload or private data in logs/status. A capture
             # failure is explicit and sticky; never silently resume recording.
+            self.workspace.recording_status="failed"
+
+    def observe(self,state):
+        if self.workspace.recording_status!="enabled" or self.last is None or self.interrupted or state.get("bundle") is not None: return
+        try:
+            sid,at=self.last
+            self.workspace.store.record_gap(sid,start_utc=at,detected_utc=now(),reason="synthetic_runtime_publication_unavailable")
+            self.interrupted=True
+        except Exception:
             self.workspace.recording_status="failed"
 
     def close(self):
@@ -761,6 +792,11 @@ def install_workspace(app):
 
     @app.middleware("http")
     async def no_store(request, call_next):
+        if request.url.path.startswith("/api/workspace") and request.method=="POST":
+            try: length=int(request.headers.get("content-length","-1"))
+            except ValueError: length=-1
+            if length<0 or length>2500000:
+                return JSONResponse({"detail":"Bounded JSON request required"},status_code=413,headers={"Cache-Control":"no-store"})
         response = await call_next(request)
         if request.url.path.startswith("/api/workspace"):
             response.headers["Cache-Control"] = "no-store"
