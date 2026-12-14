@@ -187,10 +187,10 @@ class SessionStorage:
         """Explicit session boundary for event-first producers; snapshots can also open sessions."""
         with self._transaction():
             existing = self._one("SELECT opened_at FROM sessions WHERE session_id=?", (session_id,))
-            check(existing is None or existing["opened_at"] == stamp(available_at_utc),
-                  "conflicting explicit session boundary")
             self._ensure_session(session_id,instrument,trading_date,available_at_utc,
                                  analysis_origin,dataset_id)
+            check(existing is None or existing["opened_at"] == stamp(available_at_utc),
+                  "conflicting explicit session boundary")
 
     def _last_event(self, sid):
         return self._one("SELECT * FROM events WHERE session_id=? ORDER BY sequence DESC LIMIT 1", (sid,))
