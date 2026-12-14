@@ -9,6 +9,7 @@ on:
       - 'dashboard/**'
       - 'tests/test_dashboard_workspace.py'
       - 'scripts/check_dashboard_workspace_browser.py'
+      - 'scripts/check_dashboard_practice_browser.py'
       - '.github/workflows/verify-dashboard-workspace.yml'
 permissions:
   contents: read
@@ -57,6 +58,20 @@ jobs:
           wait "$PID" || true
           start_server
           python scripts/check_dashboard_workspace_browser.py --restart
+          kill "$PID"
+          wait "$PID" || true
+          start_practice() {
+            python -m src.live_first_app --practice-only --port 8766 --workspace-directory "$RUNNER_TEMP/dashboard-practice-demo" > dashboard-practice-server.log 2>&1 &
+            PID=$!
+            for n in $(seq 1 60); do curl -fsS http://127.0.0.1:8766/api/practice/sessions && return; sleep 1; done
+            return 1
+          }
+          start_practice
+          python scripts/check_dashboard_practice_browser.py
+          kill "$PID"
+          wait "$PID" || true
+          start_practice
+          python scripts/check_dashboard_practice_browser.py --restart
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -66,6 +81,7 @@ jobs:
             dashboard-focused.xml
             dashboard-full.xml
             dashboard-feature-server.log
+            dashboard-practice-server.log
   windows:
     runs-on: windows-2022
     timeout-minutes: 25

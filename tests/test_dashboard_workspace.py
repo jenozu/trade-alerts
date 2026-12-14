@@ -188,3 +188,38 @@ def test_synthetic_recorder_borrowed_store(tmp_path):
         rec.publish(invalid)
         assert w.recording_status=="failed"
     finally: w.close()
+
+def test_actual_markers_only_explicit_links(tmp_path):
+    from tests.test_trading_journal import actual_instrument,add
+    from tests.test_session_storage import ready,T
+    from src.session_storage import SessionStorage
+    from src.trading_journal import TradingJournal
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    s=ready()
+    i=actual_instrument()
+    s["instrument"]=i
+    s["last_completed_candle"]["instrument"]=i
+    s["provenance"]["analysis_origin"]="engine_recorded"
+    # Entirely fabricated fixture. This is NOT a provider retention approval.
+    with SessionStorage(tmp_path,retention_approval="SYNTHETIC TEST ONLY") as store:
+        store.publish({"snapshot":s,"candles":{"1m":[s["last_completed_candle"]]}})
+        j=TradingJournal(store)
+        tid=j.create(category="actual",instrument=i,direction="long")
+        fid=add(j,tid,"buy",1,20000,1)
+        add(j,tid,"sell",1,20004,60)
+        j.associate(tid,decision_id=fid,decision_at=T,session_id=s["session_id"],snapshot_id=s["snapshot_id"])
+    w=Workspace(tmp_path)
+    try:
+        app=FastAPI()
+        app.state.workspace=w
+        install_workspace(app)
+        with TestClient(app) as c:
+            path="/api/workspace/sessions/"+s["session_id"]
+            data=c.get(path,params=params("actual"))
+            assert data.status_code==200,data.text
+            d=data.json()["data"]
+            assert [m["fill_id"] for m in d["markers"]]==[fid]
+            assert d["performance"]["trade_ids"]==[tid]
+            assert c.get(path,params=params("replay")).json()["data"]["markers"]==[]
+    finally: w.close()

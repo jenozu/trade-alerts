@@ -122,14 +122,15 @@ class Workspace:
         sessions = self.store.sessions_at(now())
         if any(s["instrument"]["data_source"] != "synthetic" for s in sessions):
             raise ValueError("Demo requires a dedicated synthetic directory")
-        if self.journal.list(category="actual") or self.journal.list(category="hypothetical"):
-            raise ValueError("Demo requires a dedicated synthetic directory")
         trades = self.journal.list(category="replay")
+        hypothetical = self.journal.list(category="hypothetical")
+        if self.journal.list(category="actual") or any(t["instrument"]["data_source"]!="synthetic" for t in trades+hypothetical):
+            raise ValueError("Demo requires a dedicated synthetic directory")
         if sessions:
             if not any(t["trade_id"] == "dashboard-demo-trade" for t in trades):
                 raise ValueError("Existing or incomplete demo; use a new private directory")
             return
-        if trades:
+        if trades or hypothetical:
             raise ValueError("Demo requires an empty directory")
         sid = populate(self.store)
         s = self.store.latest_snapshot_at(sid, at(0))
