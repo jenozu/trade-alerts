@@ -291,6 +291,17 @@ class CandleStore:
         if cid != self.instrument["contract_id"]:
             self.mismatches += 1
             return
+        if target == "GatewayTrade" and isinstance(data, list):
+            # Observed live (2026-12-14): MarketHub batches prints, one message
+            # carrying a list of trade objects. Each print is validated alone.
+            for item in data:
+                self._ingest_one(target, item, received)
+            return
+        self._ingest_one(target, data, received)
+
+    QUOTE_FIELDS = ("lastPrice", "bestBid", "bestAsk")
+
+    def _ingest_one(self, target, data, received):
         if not isinstance(data, dict):
             raise FeedError("invalid_event_shape")
         key = "symbol" if target == "GatewayQuote" else "symbolId"
@@ -303,9 +314,15 @@ class CandleStore:
             self.late += 1
             return
         if target == "GatewayQuote":
-            q = tuple(price(data[k]) for k in ("lastPrice", "bestBid", "bestAsk"))
-            if self.last_quote_time is None or t > self.last_quote_time:
-                self.quote = q
+            # Observed live: quotes are partial updates (often bid/ask only, no
+            # lastPrice). Merge present fields onto the previous quote; a field
+            # never yet received stays None. Quotes never build candles.
+            present = {k: price(data[k]) for k in self.QUOTE_FIELDS if data.get(k) is not None}
+            if not present:
+                raise FeedError("invalid_event_shape")
+            if self.last_quote_time is None or t >= self.last_quote_time:
+                prior = self.quote or (None,) * len(self.QUOTE_FIELDS)
+                self.quote = tuple(present.get(k, prior[i]) for i, k in enumerate(self.QUOTE_FIELDS))
                 self.last_quote_time, self.last_quote = t, received
                 self.last_event = max(filter(None, (self.last_event, received)))
             return

@@ -65,6 +65,35 @@ def test_quote_no_candle_and_wrong_contract():
     assert s.mismatches == 1
 
 
+def test_partial_quotes_merge():
+    # Live MarketHub sends bid/ask-only quote updates without lastPrice.
+    s = store()
+    s.ingest("GatewayQuote", [CID, dict(symbol="F.US.MNQ", timestamp=iso(T),
+             bestBid=99.5, bestAsk=99.75)], T)
+    assert s.quote == (None, 99.5, 99.75) and s.last_quote == T
+    s.ingest(*quote(T + timedelta(seconds=1)))
+    s.ingest("GatewayQuote", [CID, dict(symbol="F.US.MNQ", timestamp=iso(T + timedelta(seconds=2)),
+             bestBid=100, bestAsk=100.25)], T + timedelta(seconds=2))
+    assert s.quote == (100, 100, 100.25)
+    with pytest.raises(FeedError, match="invalid_event_shape"):
+        s.ingest("GatewayQuote", [CID, dict(symbol="F.US.MNQ", timestamp=iso(T))], T)
+    assert s.provisional(T + timedelta(seconds=3)) is None
+
+
+def test_batched_trades():
+    # Live MarketHub delivers a list of trade objects in one GatewayTrade message.
+    s = store()
+    prints = [dict(symbolId="F.US.MNQ", timestamp=iso(T + timedelta(seconds=n)),
+                   price=p, volume=1, type=0) for n, p in ((1, 100), (2, 102), (3, 99), (4, 101))]
+    s.ingest("GatewayTrade", [CID, prints], T + timedelta(seconds=5))
+    s.ingest("GatewayTrade", [CID, []], T + timedelta(seconds=5))
+    preview = s.provisional(T + timedelta(seconds=6))
+    assert (preview["open"], preview["high"], preview["low"], preview["close"]) == (100, 102, 99, 101)
+    for bad in ([dict(prints[0], symbolId="F.US.ENQ")], [prints[0], "x"]):
+        with pytest.raises(FeedError):
+            s.ingest("GatewayTrade", [CID, bad], T + timedelta(seconds=5))
+
+
 def test_rest_authority_and_visibility():
     s = store()
     s.ingest(*trade(T, 102))
