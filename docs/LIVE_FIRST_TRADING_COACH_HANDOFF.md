@@ -95,3 +95,14 @@ not reliable. Raw user notes not sent by this interface; explicit approval is
 required before invoking any provider. No external provider enabled.
 
 Final-head validation: see PR #33 CI. No tests claimed passed until observed.
+
+Follow-up: deterministic concept explanations now render recorded fact text
+directly. The optional provider may compose sections using approved frames and
+evidence references; local rendering remains authoritative. The first
+continuation CI run 49373497498 found a test assumption that the first
+displacement fact was a checklist record, when the fixture also includes a
+recorded observation. The test now checks both distinct facts.
+Use coach.save_replay_attempt_review(practice, reveal_future=True,
+parent_id=...) to persist a current explicitly revealed practice report and
+retrieve revisions via history(category="replay",scope="practice",subject=attempt_id).
+No arbitrary historical checkpoint wall-clock cutoff is claimed.

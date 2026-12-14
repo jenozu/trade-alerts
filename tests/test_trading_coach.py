@@ -137,7 +137,9 @@ def test_contextual_education_missing_and_recorded(setup):
     assert items["snr"]["facts"][0]["value"]==0
     assert items["sweep"]["status"]=="insufficient_evidence"
     assert items["retest"]["facts"][0]["recorded_status"]=="outstanding"
-    assert items["displacement"]["facts"][0]["recorded_status"]=="completed"
+    assert any(f.get("recorded_status")=="completed" for f in items["displacement"]["facts"])
+    assert any(f.get("recorded_kind")=="displacement" for f in items["displacement"]["facts"])
+    assert "completed" in items["displacement"]["explanation"]
     assert all(e["status"]=="insufficient_evidence" for e in explain_snapshot(None,phase="decision_time"))
     s["timeframes"]["1m"]["snr"]["completed"]=False
     assert next(e for e in explain_snapshot(s,phase="decision_time") if e["concept"]=="snr")["status"]=="insufficient_evidence"
@@ -195,3 +197,19 @@ def test_structured_ai_personalization_and_privacy(setup):
     def fail(_):
         raise TimeoutError()
     assert c.explain(r,fail,approved=True)["status"]=="adapter_failed"
+
+def test_ai_composes_only_grounded_sections(setup):
+    j,c,clock=setup
+    t,_=make(j,clock)
+    r=c.trade_review(t,category="actual",cutoff_utc=later(60))
+    def provider(p):
+        x=p["items"][0]
+        return {"sections":[{"frame":"reflect","items":[{k:x[k] for k in ("id","evidence_ids","phase","uncertainty")}]}]}
+    answer=c.explain(r,provider,approved=True)
+    assert answer["status"]=="validated_explanation"
+    assert answer["sections"][0]["items"]==answer["items"]
+    def invented(p):
+        result=provider(p)
+        result["sections"][0]["items"][0]["claim"]="new unsupported signal"
+        return result
+    assert c.explain(r,invented,approved=True)["status"]=="adapter_failed"

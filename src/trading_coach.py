@@ -351,6 +351,24 @@ class TradingCoach:
         from .coach_replay import review_attempt
         return review_attempt(self, practice, reveal_future=reveal_future)
 
+    def save_replay_attempt_review(self, practice, *, reveal_future=False, parent_id=None):
+        """Persist current explicitly revealed attempt evidence, never a caller report."""
+        from .coach_replay import review_attempt
+        with self.storage._mutex:
+            subject=practice.attempt_id
+            if parent_id is not None:
+                p=self.get_review(parent_id,category="replay")
+                require(p["scope"]=="practice" and p["subject"]==subject,"revision parent mismatch")
+            body=review_attempt(self,practice,reveal_future=reveal_future)
+            review=dict(review_id="review:"+uuid4().hex,category="replay",scope="practice",
+                subject=subject,cutoff_utc=body["review_cutoff_utc"],parent_id=parent_id,
+                generated_at=stamp(now()),coach_version=VERSION,body=body)
+            with self.storage._transaction():
+                self.storage._db.execute("INSERT INTO coach_reviews VALUES(?,?,?,?,?,?,?,?)",
+                    (review["review_id"],"replay","practice",subject,review["generated_at"],
+                     canonical_bytes(review),digest(review),parent_id))
+            return review
+
     def replay_progress(self, practices, *, reveal_future=False):
         from .coach_replay import practice_progress
         return practice_progress(self, practices, reveal_future=reveal_future)

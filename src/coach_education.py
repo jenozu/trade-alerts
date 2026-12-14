@@ -93,7 +93,7 @@ def explain_snapshot(snapshot, *, phase):
         result.append(dict(concept=k,phase=phase,snapshot_id=sid,as_of_utc=s["as_of_utc"],
             analysis_origin=origin,status="recorded_context" if vals else "insufficient_evidence",
             evidence_ids=list(dict.fromkeys(x[0] for x in vals)),facts=facts,
-            explanation=LESSONS[k] if vals else "Insufficient recorded evidence for this concept.",
+            explanation=(_fact_text(facts)+" "+LESSONS[k]).strip() if vals else "Insufficient recorded evidence for this concept.",
             uncertainty="Published context, not independently detected or proof of user awareness."
                         if vals else "Missing evidence is not evidence of absence."))
     return result
@@ -155,7 +155,7 @@ def educational_package(review):
         for d in t["decision_time"]["decisions"]:
             for e in d.get("education",[]):
                 if e["status"]=="recorded_context":
-                    emit(_fact_text(e["facts"])+" "+e["explanation"],e["evidence_ids"],e["phase"],
+                    emit(e["explanation"],e["evidence_ids"],e["phase"],
                          e["uncertainty"],"How did this recorded context affect your decision?")
         for a in t["execution_review"]["assessments"]:
             emit(a["rule"]+": "+a["status"]+". "+a["explanation"],
@@ -170,7 +170,7 @@ def educational_package(review):
         for group in m.get("education",[]):
             for e in group:
                 if e["status"]=="recorded_context":
-                    emit(_fact_text(e["facts"])+" "+e["explanation"],e["evidence_ids"],e["phase"],
+                    emit(e["explanation"],e["evidence_ids"],e["phase"],
                          e["uncertainty"],"What changed over the session?")
     for g in review.get("goals",[]):
         emit("Personal goal progress: "+str(g["sample_size"])+" eligible trades; evidence "+str(g["evidence"])+".",
@@ -192,7 +192,41 @@ def explain_with_ai(package, adapter=None, *, approved=False):
         return base
     try:
         raw=adapter(deepcopy(package))
-        if type(raw) is not dict or set(raw)!={"items"} or type(raw["items"]) is not list:
+        if type(raw) is not dict:
+            raise ValueError("invalid structured response")
+        # Optional composition: provider chooses evidence and pedagogical framing;
+        # the local renderer supplies all factual text.
+        if set(raw)=={"sections"}:
+            frames={"review":"Review the recorded evidence.",
+                    "reflect":"Consider this evidence in your reflection.",
+                    "practice":"Use these points for a future practice review."}
+            sections=raw["sections"]
+            if type(sections) is not list or not sections:
+                raise ValueError("invalid sections")
+            by_id={x["id"]:x for x in package["items"]}
+            used=set(); rendered=[]; all_items=[]
+            for section in sections:
+                if type(section) is not dict or set(section)!={"frame","items"} or section["frame"] not in frames:
+                    raise ValueError("unsupported framing")
+                items=section["items"]
+                if type(items) is not list or not items:
+                    raise ValueError("empty section")
+                selected=[]
+                for selection in items:
+                    if type(selection) is not dict or set(selection)!={"id","evidence_ids","phase","uncertainty"}:
+                        raise ValueError("unsupported claim")
+                    key=selection["id"]
+                    if type(key) is not str or key not in by_id or key in used:
+                        raise ValueError("unknown or duplicate evidence")
+                    item=by_id[key]
+                    if any(selection[k]!=item[k] for k in ("evidence_ids","phase","uncertainty")):
+                        raise ValueError("unsupported reference, phase or uncertainty")
+                    selected.append(deepcopy(item)); used.add(key)
+                rendered.append(dict(frame=section["frame"],introduction=frames[section["frame"]],
+                                     items=selected))
+                all_items.extend(selected)
+            return dict(base,status="validated_explanation",items=all_items,sections=rendered)
+        if set(raw)!={"items"} or type(raw["items"]) is not list:
             raise ValueError("invalid structured response")
         by_id={x["id"]:x for x in package["items"]}
         chosen=[]

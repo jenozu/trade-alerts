@@ -68,3 +68,16 @@ def test_replay_stale_handle(practice):
     p.review()
     with pytest.raises(ValueError,match="stale"):
         c.replay_attempt_review(stale,reveal_future=True)
+
+def test_saved_attempt_revisions(practice):
+    c,p=practice
+    p.submit(size=1)
+    p.step_candle()
+    p.set_mode("review")
+    a=c.save_replay_attempt_review(p,reveal_future=True)
+    b=c.save_replay_attempt_review(p,reveal_future=True,parent_id=a["review_id"])
+    assert b["parent_id"]==a["review_id"]
+    assert c.get_review(a["review_id"],category="replay")==a
+    assert len(c.history(category="replay",scope="practice",subject=p.attempt_id))==2
+    with pytest.raises(ValueError):
+        c.get_review(a["review_id"],category="actual")
