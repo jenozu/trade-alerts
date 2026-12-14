@@ -8,7 +8,7 @@ from pathlib import Path
 from threading import RLock
 from typing import Literal, Optional
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StrictStr, conint
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -243,7 +243,8 @@ def create_practice_app(directory):
     dist=Path(__file__).resolve().parents[1]/"dashboard"/"dist"
     if (dist/"assets").is_dir(): app.mount("/assets",StaticFiles(directory=dist/"assets"),name="assets")
     @app.get("/")
-    def root():
+    def root(practice:int=0):
+        if not practice: return RedirectResponse('/?practice=1')
         if not (dist/"index.html").exists(): return JSONResponse({"error":"Build dashboard first"},status_code=503)
         return FileResponse(dist/"index.html")
     return app

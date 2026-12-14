@@ -3,6 +3,7 @@ import {createRoot} from 'react-dom/client';
 import {frames,TF,Bundle,Snapshot,Candle,Level,Scenario,Reading,Zone,price,zone,signed,direction,et,healthy,readBundle,exportLevels} from './contracts';
 import './style.css';
 import {FeatureWorkspace,Marker} from './workspace';
+import {PracticeWorkspace} from './practice';
 const fixtureModules=['Live Dashboard','Market Replay','Trading Journal','Trading Coach','Performance Analytics','Settings'];
 const runtimeModules=['Live Trading','Trading Journal','Session Review','Market Replay','Performance Analytics','Trading Coach','Settings'];
 const categories=['Session levels','Liquidity','FVG','Entry / stop / targets'] as const;
@@ -75,4 +76,4 @@ function App(){
  <section className="panel footer"><div><h2>Local levels export</h2><small>{integrated?'Export disabled in integrated runtime pending retention/import review.':'Manual JSON only. No TopstepX network calls. Synthetic export is not an import-compatible order or drawing instruction.'}</small></div><button disabled={integrated||!good||!s.preferred_scenario||s.setup_state==='INVALIDATED'} onClick={exportFile}>Export synthetic levels</button><span role="status">{exportMessage}</span></section><small className="provenance">{s.snapshot_id} · schema {s.schema_version} · {s.provenance.analysis_origin} · {s.warnings.join(' / ')}</small>
  </>}</>}</main></div>
 }
-createRoot(document.getElementById('root')!).render(<App/>);
+createRoot(document.getElementById('root')!).render(new URLSearchParams(location.search).get('practice')==='1'?<PracticeWorkspace renderChart={(bars,snapshot)=><Chart key={(snapshot?.snapshot_id??'hidden')+bars[0]?.timeframe} bars={bars} lines={snapshot?overlays(snapshot):[]}/>}/>:<App/>);

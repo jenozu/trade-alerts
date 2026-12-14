@@ -108,7 +108,15 @@ def main():
     p=argparse.ArgumentParser(); p.add_argument("--mode",choices=["synthetic","mock","live"],default="synthetic")
     p.add_argument("--subscription",choices=["sim","live"]); p.add_argument("--approved-gaps")
     p.add_argument("--workspace-directory"); p.add_argument("--workspace-demo",action="store_true")
+    p.add_argument("--practice-only",action="store_true")
     p.add_argument("--port",type=int,default=8765); a=p.parse_args()
+    if a.practice_only:
+        if a.mode!="synthetic" or not a.workspace_directory or a.workspace_demo or a.subscription or a.approved_gaps:
+            p.error("isolated practice requires synthetic mode and a dedicated workspace directory")
+        from src.dashboard_practice import create_practice_app
+        import uvicorn
+        uvicorn.run(create_practice_app(a.workspace_directory),host="127.0.0.1",port=a.port,access_log=False)
+        return
     gaps=json.loads(Path(a.approved_gaps).read_text()) if a.approved_gaps else []
     if a.mode=="live" and not a.approved_gaps: p.error("live requires explicitly reviewed closure intervals JSON")
     import uvicorn
