@@ -23,7 +23,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install -r requirements.txt playwright
+      - run: python -m pip install -r requirements.txt -r requirements-live-integration.txt playwright
       - name: Focused storage and contract tests
         run: python -m pytest -q tests/test_session_storage.py tests/test_live_contracts.py
       - name: Full main-based repository regression
@@ -37,7 +37,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install -r requirements.txt
+      - run: python -m pip install -r requirements.txt -r requirements-live-integration.txt
       - run: python -m pytest -q tests/test_session_storage.py
   pinned-application:
     runs-on: ubuntu-22.04
