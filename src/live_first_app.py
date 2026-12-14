@@ -59,7 +59,12 @@ def create_app(mode="synthetic", *, subscription=None, gaps=(), interval=1, work
         if workspace_directory is not None:
             try:
                 from src.dashboard_workspace import Workspace
-                app.state.workspace=Workspace(workspace_directory,demo=workspace_demo)
+                def current_instrument():
+                    if mode!="live": return None
+                    value=publication.get()
+                    bundle=value.get("bundle")
+                    return bundle["snapshot"]["instrument"] if bundle else None
+                app.state.workspace=Workspace(workspace_directory,demo=workspace_demo,instrument_source=current_instrument)
             except Exception:
                 # Storage failure must not stop the read-only live runtime.
                 app.state.workspace=None

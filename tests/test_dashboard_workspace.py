@@ -91,3 +91,39 @@ def test_disabled_workspace():
     with TestClient(app) as c:
         assert not c.get("/api/workspace/status").json()["data"]["available"]
         assert c.get("/api/workspace/journal",params=params()).status_code==503
+
+def test_manual_journal_and_csv(workspace):
+    w,c=workspace
+    base="/api/workspace/journal"
+    create={"category":"actual","instrument_key":"synthetic:example","direction":"long","confirm":True}
+    assert c.post(base,json=create).status_code==403
+    create["category"]="replay"
+    create.update(planned_entry="20004",planned_stop="19990",planned_quantity=2)
+    res=c.post(base,json=create)
+    assert res.status_code==200,res.text
+    data=res.json()["data"];tid=data["trade_id"];url=base+"/"+tid
+    common={"category":"replay","expected_record_id":data["record_id"]}
+    fill={"side":"buy","quantity":2,"executed_at":at(30),"price":"20004",**common}
+    assert c.post(url+"/fills",json=fill).status_code==422
+    assert c.post(url+"/fills",json={**fill,"confirm":True}).status_code==200
+    assert c.post(url+"/fills",json={**fill,"confirm":True}).status_code==409
+    d=c.get(url,params=params()).json()["data"]
+    common["expected_record_id"]=d["history"][-1]["record_id"]
+    csv={**common,"content":"side,time,price,qty,contract\\nsell,2026-12-10T14:30:00Z,20008,1,MNQZ26\\nsell,2026-12-10T14:31:00Z,20009,1,MNQZ26\\n".replace("\\\\n","\\n"),
+         "mapping":{"side":"side","timestamp":"time","price":"price","quantity":"qty","contract":"contract"},
+         "source":"dashboard-test","scope":"one-trade"}
+    p=c.post(url+"/csv/preview",json=csv)
+    assert p.status_code==200,p.text
+    preview=p.json()["data"]
+    assert not preview["preview"]["errors"]
+    assert preview["preview_token"]
+    assert c.post(url+"/csv/import",json={**csv,"preview_token":"wrong","confirm":True}).status_code==409
+    imported=c.post(url+"/csv/import",json={**csv,"preview_token":preview["preview_token"],"confirm":True})
+    assert imported.status_code==200,imported.text
+    assert not imported.json()["data"]["result"]["errors"]
+    d=c.get(url,params=params()).json()["data"]
+    assert d["trade"]["metrics"]["net_realized_usd"] is None
+    common["expected_record_id"]=d["history"][-1]["record_id"]
+    p=c.post(url+"/csv/preview",json={**csv,**common}).json()["data"]
+    assert all(row["status"]=="duplicate" for row in p["preview"]["rows"])
+    assert c.post(url+"/notes",json={**common,"text":"Distraction reported","observations":["distraction_during_execution"],"confirm":True}).status_code==200

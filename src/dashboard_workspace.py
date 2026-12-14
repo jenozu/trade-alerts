@@ -3,11 +3,15 @@ from datetime import date
 from threading import Lock, BoundedSemaphore
 import sqlite3
 from typing import Literal, Optional
-from pathlib import Path
+from uuid import uuid4
+from hashlib import sha256
+import json
 from fastapi import APIRouter, HTTPException, Query, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, conint, StrictStr
 from src.session_storage import SessionStorage, RecordingError, stamp, now
-from src.trading_journal import TradingJournal
+from src.trading_journal import TradingJournal, OBSERVATIONS
+from src.journal_csv import preview_csv, import_csv
+from src.live_contracts import validate_instrument
 from src.performance_analytics import PerformanceAnalytics
 from src.market_replay import MarketReplay
 
@@ -46,9 +50,11 @@ def cutoff(value):
 
 class Workspace:
     """Single application-owned store, not another ledger. Read/report only."""
-    def __init__(self, directory, *, demo=False):
+    def __init__(self, directory, *, demo=False, instrument_source=None):
         self.store = SessionStorage(directory)
         self.demo = demo
+        self.instrument_source = instrument_source
+        self.csv_preview = None
         self.slots = BoundedSemaphore(2)
         self.replay_lock = Lock()
         self.replay = None
@@ -165,7 +171,7 @@ def workspace(request):
 def status(request: Request):
     w = getattr(request.app.state, "workspace", None)
     return Envelope(data={"available": w is not None, "demo": bool(w and w.demo),
-        "journal_write": False, "guided_replay": w is not None,
+        "journal_write": w is not None, "observation_tags": list(OBSERVATIONS), "guided_replay": w is not None,
         "blind_practice": False, "provider_retention": False, "external_ai": False,
         "reason": None if w else "Configure a private local workspace directory"})
 
@@ -268,6 +274,234 @@ def guided(request: Request, command: GuidedCommand):
         raise HTTPException(403, "Same-origin request required")
     w = workspace(request)
     return Envelope(data=w.call(lambda:w.guided(command)))
+
+
+class StrictBody(BaseModel):
+    class Config:
+        extra = "forbid"
+
+
+Quantity = conint(strict=True, ge=1, le=1000)
+
+
+class TradeCreate(StrictBody):
+    category: Category
+    instrument_key: str = Field(max_length=200)
+    direction: Literal["long","short"]
+    planned_at: Optional[str] = Field(default=None,max_length=64)
+    planned_entry: Optional[StrictStr] = Field(default=None,max_length=40)
+    planned_stop: Optional[StrictStr] = Field(default=None,max_length=40)
+    planned_quantity: Optional[Quantity] = None
+    planned_targets: list[StrictStr] = Field(default_factory=list,max_length=4)
+    setup: Optional[str] = Field(default=None,max_length=100)
+    reasoning: Optional[str] = Field(default=None,max_length=8000)
+    confirm: Literal[True]
+
+
+class WriteBase(StrictBody):
+    category: Category
+    expected_record_id: str = Field(max_length=200)
+    confirm: Literal[True]
+
+
+class FillFields(WriteBase):
+    side: Literal["buy","sell"]
+    quantity: Quantity
+    executed_at: str = Field(max_length=64)
+    price: StrictStr = Field(max_length=40)
+    commission: Optional[StrictStr] = Field(default=None,max_length=40)
+    fees: Optional[StrictStr] = Field(default=None,max_length=40)
+    reason: Optional[str] = Field(default=None,max_length=8000)
+
+
+class CorrectionFields(WriteBase):
+    correction_reason: str = Field(min_length=1,max_length=8000)
+    side: Optional[Literal["buy","sell"]] = None
+    quantity: Optional[Quantity] = None
+    executed_at: Optional[str] = Field(default=None,max_length=64)
+    price: Optional[StrictStr] = Field(default=None,max_length=40)
+    commission: Optional[StrictStr] = Field(default=None,max_length=40)
+    fees: Optional[StrictStr] = Field(default=None,max_length=40)
+    reason: Optional[str] = Field(default=None,max_length=8000)
+
+
+class StopFields(WriteBase):
+    changed_at: str = Field(max_length=64)
+    stop: StrictStr = Field(max_length=40)
+    reason: Optional[str] = Field(default=None,max_length=8000)
+
+
+class NoteFields(WriteBase):
+    text: str = Field(min_length=1,max_length=8000)
+    observations: list[str] = Field(default_factory=list,max_length=20)
+    setup: Optional[str] = Field(default=None,max_length=100)
+
+
+class AssociationFields(WriteBase):
+    decision_id: str = Field(max_length=200)
+    decision_at: str = Field(max_length=64)
+    session_id: Optional[str] = Field(default=None,max_length=200)
+    snapshot_id: Optional[str] = Field(default=None,max_length=200)
+
+
+class CsvFields(StrictBody):
+    category: Category
+    expected_record_id: str = Field(max_length=200)
+    content: str = Field(min_length=1,max_length=1000000)
+    mapping: dict[str,str]
+    source: str = Field(min_length=1,max_length=100)
+    scope: str = Field(min_length=1,max_length=100)
+    zone: Optional[str] = Field(default=None,max_length=100)
+    timestamp_format: Optional[str] = Field(default=None,max_length=100)
+    delimiter: str = Field(default=",",min_length=1,max_length=1)
+
+
+class CsvConfirm(CsvFields):
+    preview_token: str = Field(max_length=100)
+    confirm: Literal[True]
+
+
+def same_origin(request):
+    origin = request.headers.get("origin")
+    if origin and origin != str(request.base_url).rstrip("/"):
+        raise HTTPException(403, "Same-origin request required")
+
+
+def instruments(w):
+    choices = [{"key":s["session_id"],"instrument":validate_instrument(s["instrument"])}
+               for s in w.store.sessions_at(now())]
+    if w.instrument_source is not None and not w.demo:
+        i = w.instrument_source()
+        if i is not None:
+            i = validate_instrument(i)
+            if i["metadata_verified"] and i["data_source"] not in ("synthetic","reconstructed"):
+                choices.append({"key":"current-live","instrument":i})
+    return choices
+
+
+def manual_category(w, category, trade_id=None):
+    # Simulator-owned flat-to-flat records are read-only here. Synthetic
+    # manual replay records are allowed only in the explicitly seeded demo.
+    if category == "actual" and w.demo:
+        raise HTTPException(403,"Actual journal writes disabled in synthetic demo")
+    if category == "replay" and (not w.demo or (trade_id and trade_id.startswith("replay:"))):
+        raise HTTPException(403,"Simulator records cannot be edited through manual journal")
+
+
+def record_revision(w, trade_id, body):
+    manual_category(w,body.category,trade_id)
+    t = w.trade(trade_id,body.category,now())
+    history = w.journal.history(trade_id)
+    if history[-1]["record_id"] != body.expected_record_id:
+        raise HTTPException(409,"Journal changed; reload latest revision before saving")
+    return t
+
+
+def mutation(request, trade_id, body, action):
+    same_origin(request)
+    w = workspace(request)
+    def run():
+        with w.store._mutex:
+            record_revision(w,trade_id,body)
+            result = action(w.journal)
+            return {"trade_id":trade_id,"record_id":result}
+    return Envelope(category=body.category,data=w.call(run))
+
+
+@router.get("/instruments",response_model=Envelope)
+def list_instruments(request: Request):
+    w = workspace(request)
+    return Envelope(data=w.call(lambda:{"items":instruments(w)}))
+
+
+@router.post("/journal",response_model=Envelope)
+def create_trade(request: Request, body: TradeCreate):
+    same_origin(request)
+    w = workspace(request)
+    def run():
+        with w.store._mutex:
+            manual_category(w,body.category)
+            i = next((x["instrument"] for x in instruments(w) if x["key"]==body.instrument_key),None)
+            if i is None:
+                raise HTTPException(422,"Select available verified or explicitly synthetic contract metadata")
+            if body.category=="actual" and (not i["metadata_verified"] or i["data_source"] in ("synthetic","reconstructed")):
+                raise HTTPException(422,"Actual trades require verified non-synthetic MNQ metadata")
+            if body.category=="replay" and i["data_source"]!="synthetic":
+                raise HTTPException(422,"Demo manual replay requires synthetic metadata")
+            fields = body.dict(exclude={"confirm","instrument_key"})
+            tid = w.journal.create(instrument=i,**fields)
+            return {"trade_id":tid,"record_id":w.journal.history(tid)[-1]["record_id"]}
+    return Envelope(category=body.category,data=w.call(run))
+
+
+@router.post("/journal/{trade_id}/fills",response_model=Envelope)
+def add_fill(request: Request,trade_id: str,body: FillFields):
+    return mutation(request,trade_id,body,lambda j:j.add_fill(trade_id,
+        **body.dict(exclude={"category","expected_record_id","confirm"})))
+
+
+@router.post("/journal/{trade_id}/fills/{fill_id}/correct",response_model=Envelope)
+def correct_fill(request: Request,trade_id: str,fill_id: str,body: CorrectionFields):
+    return mutation(request,trade_id,body,lambda j:j.correct_fill(trade_id,fill_id,
+        **body.dict(exclude={"category","expected_record_id","confirm"},exclude_unset=True)))
+
+
+@router.post("/journal/{trade_id}/stops",response_model=Envelope)
+def add_stop(request: Request,trade_id: str,body: StopFields):
+    return mutation(request,trade_id,body,lambda j:j.add_stop(trade_id,
+        **body.dict(exclude={"category","expected_record_id","confirm"})))
+
+
+@router.post("/journal/{trade_id}/notes",response_model=Envelope)
+def add_note(request: Request,trade_id: str,body: NoteFields):
+    return mutation(request,trade_id,body,lambda j:j.add_note(trade_id,
+        **body.dict(exclude={"category","expected_record_id","confirm"})))
+
+
+@router.post("/journal/{trade_id}/associate",response_model=Envelope)
+def associate(request: Request,trade_id: str,body: AssociationFields):
+    return mutation(request,trade_id,body,lambda j:j.associate(trade_id,
+        **body.dict(exclude={"category","expected_record_id","confirm"})))
+
+
+def csv_options(body):
+    return body.dict(include={"mapping","source","scope","zone","timestamp_format","delimiter"})
+
+
+def csv_key(trade_id,body):
+    payload=body.dict(exclude={"preview_token","confirm"})
+    return sha256(json.dumps([trade_id,payload],sort_keys=True,separators=(",",":")).encode()).hexdigest()
+
+
+@router.post("/journal/{trade_id}/csv/preview",response_model=Envelope)
+def preview(request: Request,trade_id: str,body: CsvFields):
+    same_origin(request)
+    w=workspace(request)
+    def run():
+        with w.store._mutex:
+            w.csv_preview=None
+            record_revision(w,trade_id,body)
+            result=preview_csv(w.journal,trade_id,body.content.encode("utf-8"),**csv_options(body))
+            token=None
+            if not result["errors"]:
+                token=uuid4().hex
+                w.csv_preview=(token,csv_key(trade_id,body))
+            return {"preview":result,"preview_token":token}
+    return Envelope(category=body.category,data=w.call(run))
+
+
+@router.post("/journal/{trade_id}/csv/import",response_model=Envelope)
+def csv_import(request: Request,trade_id: str,body: CsvConfirm):
+    same_origin(request)
+    w=workspace(request)
+    def run():
+        with w.store._mutex:
+            record_revision(w,trade_id,body)
+            if w.csv_preview != (body.preview_token,csv_key(trade_id,body)):
+                raise HTTPException(409,"Preview exact file and mapping again before confirming")
+            w.csv_preview=None
+            return {"result":import_csv(w.journal,trade_id,body.content.encode("utf-8"),**csv_options(body))}
+    return Envelope(category=body.category,data=w.call(run))
 
 
 def install_workspace(app):
