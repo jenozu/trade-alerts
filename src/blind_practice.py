@@ -57,10 +57,14 @@ class BlindPractice:
                 r = self._replay
                 bars = [c for c in r._candles("1m") if c["completed"]]
                 cursor = [r.cursor, r.sequence]
+                prior_attempts = db.execute("SELECT c.* FROM replay_checkpoints_v1 c JOIN "
+                    "(SELECT min(n) AS first_n FROM replay_checkpoints_v1 GROUP BY attempt) x "
+                    "ON c.n=x.first_n").fetchall()
+                repeated = any(decode(row)["session"] == session_id for row in prior_attempts)
                 self._state = dict(attempt="replay:"+uuid4().hex, session=session_id,
                     dataset=self._fingerprint(), start=r.start, cursor=cursor, highwater=cursor.copy(),
                     mode="blind", timeframe="1m", speed=1.0, revealed=False,
-                    assisted=False, hindsight=False, repeat_recording=False, trade_id=None, orders=[], targets=[],
+                    assisted=False, hindsight=False, repeat_recording=repeated, trade_id=None, orders=[], targets=[],
                     stop=None, bracket_at=None, decisions=[], ambiguities=[], notes=[],
                     blocked=None, last_close=stamp(bars[-1]["close_utc"]) if bars else None,
                     slippage_ticks=slippage_ticks, cap=max_fill_per_bar,
@@ -104,7 +108,12 @@ class BlindPractice:
             self._state.update(mode=r.mode, timeframe=r.timeframe, speed=r.speed,
                 revealed=r.revealed, assisted=r.assisted, hindsight=r._future_seen)
             return result
-        return self._atomic(action, change)
+        before = (r.mode,r.timeframe,r.speed,r.revealed,r.assisted,r._future_seen)
+        try:
+            return self._atomic(action, change)
+        except BaseException:
+            r.mode,r.timeframe,r.speed,r.revealed,r.assisted,r._future_seen = before
+            raise
 
     def set_mode(self, mode):
         self._controls("mode", lambda: self._replay.set_mode(mode))
@@ -126,6 +135,14 @@ class BlindPractice:
             result["practice_hindsight"] = self._feedback()
         else:
             result["practice_at_cursor"] = self.view()["practice"]
+        s = self._state
+        result["decision_time_comparison"] = []
+        for d in s["decisions"]:
+            if not reveal_future and (d["at"],d["sequence"]) > tuple(s["cursor"]):
+                continue
+            snap = self.storage.latest_snapshot_at(s["session"],d["at"],through_sequence=d["sequence"])
+            result["decision_time_comparison"].append(dict(decision=deepcopy(d),
+                analysis=snap, label="AVAILABLE AT DECISION — NOT PROOF USER SAW IT"))
         return result
 
     def play(self):
@@ -174,7 +191,7 @@ class BlindPractice:
 
     def _editable(self):
         s = self._state
-        require(s["cursor"] == s["highwater"], "rewound; resume or create separate attempt")
+        require(s["cursor"] == s["highwater"], "rewound or reviewing; resume at attempt frontier or create separate attempt")
         require(not s["blocked"], "unresolved execution; create separate attempt")
         require(s["mode"] != "review" and not s["hindsight"], "review/hindsight cannot submit practice decisions")
         require(not self._replay.view()["terminal"] and not self._replay.view()["data_exhausted"],
@@ -298,7 +315,11 @@ class BlindPractice:
             commission=None if s["commission"] is None else D(s["commission"])*q,
             fees=None if s["fee"] is None else D(s["fee"])*q,
             provenance=dict(source="synthetic_replay", event_id=e["event_id"], sequence=e["sequence"],
-                            assumption=reason))
+                            assumption=reason, bar_open=e["details"]["candle"]["open_utc"],
+                            bar_close=e["details"]["candle"]["close_utc"],
+                            decision_id=d["id"] if d else None,
+                            submitted_at=d["at"] if d else None,
+                            execution_time_model="bar_open" if reason=="market_next_open" else "unknown_intrabar"))
         self.journal._add_fill(s["trade_id"],f,"replay:"+fid)
         if d:
             self._associate(fid,d)
@@ -366,8 +387,8 @@ class BlindPractice:
             if self._position():
                 self._block(e,"protective stop remainder unresolved")
             return
-        if pos and target_hits and any(o["exit"] and o["decision"]["at"] <= start for o in s["orders"]):
-            self._block(e,"manual exit versus target ordering")
+        if pos and target_hits and any(o["decision"]["at"] <= start for o in s["orders"]):
+            self._block(e,"pending order versus target ordering")
             return
         if pos and target_hits:
             for target in target_hits:
@@ -377,9 +398,6 @@ class BlindPractice:
                     target["remaining"] -= q
                     cap -= q
             s["targets"] = [x for x in s["targets"] if x["remaining"]]
-            # Do not combine independent entries and bracket exits in the same OHLC.
-            if any(not o["exit"] for o in s["orders"]):
-                self._block(e,"scale-in versus target ordering")
             return
         for o in list(s["orders"]):
             if not cap or o["decision"]["at"] > start:
@@ -413,7 +431,7 @@ class BlindPractice:
         s = self._state
         def move():
             high = tuple(s["highwater"])
-            if new > high:
+            if new > high and s["mode"] != "review" and not s["hindsight"]:
                 for e in self._replay._after(high,new):
                     if s["blocked"]:
                         break
@@ -464,5 +482,8 @@ class BlindPractice:
         p["targets"] = deepcopy(s["targets"])
         p["notes"] = deepcopy(s["notes"])
         v["practice"] = p
-        v["practice_read_only"] = bool(s["blocked"] or s["hindsight"] or s["mode"]=="review")
+        v["practice_read_only"] = bool(s["blocked"] or s["hindsight"] or s["mode"]=="review"
+                                      or v["terminal"] or v["data_exhausted"])
+        p["execution_incomplete_at_end"] = bool((v["terminal"] or v["data_exhausted"]) and
+                                                (s["orders"] or self._position()))
         return v
