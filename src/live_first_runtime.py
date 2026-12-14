@@ -92,10 +92,25 @@ class Publication:
         self.lock=Lock(); self.lease=lease_seconds; self.value=None; self.at=0
     def set(self, value):
         with self.lock: self.value=deepcopy(value); self.at=monotonic()
+    def updating(self, mode):
+        """Mark a recalculation in progress.
+
+        The last validated bundle stays visible, explicitly labelled "updating",
+        but its original lease is NOT extended: if recalculation outlasts the
+        lease the envelope still expires to an unavailable state. Without a
+        current bundle an explicit unavailable "calculating" envelope is set.
+        """
+        with self.lock:
+            if (self.value is not None and self.value.get("bundle") is not None
+                    and monotonic()-self.at < self.lease):
+                self.value=dict(self.value,status="updating"); return
+            self.value={"mode":mode,"status":"calculating","bundle":None}; self.at=monotonic()
     def get(self):
         with self.lock:
             if self.value is None: return {"status":"starting","bundle":None}
-            if monotonic()-self.at > self.lease:
+            # >= : a zero lease is expired even within one coarse clock tick
+            # (Windows monotonic resolution is ~15.6 ms).
+            if monotonic()-self.at >= self.lease:
                 return {"mode":self.value["mode"],"status":"publication_expired","bundle":None}
             return deepcopy(self.value)
 
@@ -162,7 +177,7 @@ class Orchestrator:
                 if current.get("bundle"):
                     if self.mode=="live": current["provider_expires_utc"]=view.get("provider_expires_utc")
                     self.publication.set(current); return
-            self.publication.set(dict(mode=self.mode,status="calculating",bundle=None))
+            self.publication.updating(self.mode)
             counts=range(len(self.prefix)+1,len(rows)+1) if self.prefix else [len(rows)]
             if len(rows)==len(self.prefix): counts=[len(rows)]
             for count in counts:
