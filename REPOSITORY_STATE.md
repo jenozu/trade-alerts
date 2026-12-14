@@ -1,5 +1,7 @@
 # Repository State — Trade Alerts
 
+> **Active direction — 2026-12-11:** [Live First v1.3 roadmap](docs/LIVE_FIRST_ROADMAP.md) governs new work. MNQ is the primary instrument; preserve existing MNQ defaults. Windows local-first replaces VPS deployment for current development. Historical phases, research controls and results below are retained for provenance; no experiment reruns or live deployment authorized. See [historical instrument audit](docs/HISTORICAL_INSTRUMENT_AUDIT.md).
+
 **Updated:** 2026-10-09  
 **Canonical stable branch:** `main`  
 **Visual roadmap source:** `main/phases.md`
