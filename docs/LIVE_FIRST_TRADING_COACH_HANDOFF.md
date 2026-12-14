@@ -55,3 +55,6 @@ python -m pytest -q
 
 GitHub Actions focused and full regression plus Windows compatibility are
 required before claiming completion. This draft is not acceptance-certified.
+
+Synthetic demo: python -m examples.live_first_trading_coach
+The decision-time plan is shown only if recorded by the linked decision timestamp; a plan known by fill time is not necessarily known earlier.

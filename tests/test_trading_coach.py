@@ -99,3 +99,31 @@ def test_missing_execution(setup):
     r=c.trade_review(t,category="actual",cutoff_utc=later(1))
     assert r["execution_review"]["assessments"][0]["status"]=="NOT APPLICABLE"
     assert r["decision_time"]["contemporaneous_plan"] is None
+
+def test_plan_created_after_decision(setup):
+    j,c,clock=setup
+    s=ready()
+    j.storage.append_snapshot(s)
+    clock[0]=stamp(later(1))
+    t=create(j,category="replay",planned_at=later(1),planned_entry=20000,
+             planned_stop=19990,planned_quantity=1,setup="continuation")
+    clock[0]=stamp(later(2))
+    f=add(j,t,"buy",1,20000,2)
+    j.associate(t,decision_id=f,decision_at=T,session_id=s["session_id"],snapshot_id=s["snapshot_id"])
+    r=c.practice_review(t,cutoff_utc=later(2))["practice"]
+    assert r["decision_time"]["contemporaneous_plan"] is None
+    assert r["execution_review"]["plan_recorded_before_entry"] is True
+
+def test_reject_future_snapshot_even_if_adapter_tampered(setup,monkeypatch):
+    j,c,clock=setup
+    s=ready()
+    j.storage.append_snapshot(s)
+    t,f=make(j,clock,category="replay")
+    j.associate(t,decision_id=f,decision_at=T,session_id=s["session_id"],snapshot_id=s["snapshot_id"])
+    original=j.decision_snapshot
+    def future(tid,did,**kwargs):
+        v=original(tid,did,**kwargs)
+        return dict(v,analysis_at_utc=later(2)) if v else None
+    monkeypatch.setattr(j,"decision_snapshot",future)
+    with pytest.raises(ValueError,match="future decision evidence"):
+        c.practice_review(t,cutoff_utc=later(60))

@@ -137,8 +137,14 @@ class TradingCoach:
                         "future decision evidence")
                 require(s["provenance"]["analysis_origin"] != "engine_reconstructed",
                         "reconstruction cannot establish decision knowledge")
+            decision_at = link.get("decision_at")
+            known_plan = (t["plan"] if decision_at and t["plan"]["planned_at"]
+                          and stamp(t["plan"]["planned_at"]) <= stamp(decision_at)
+                          and stamp(records[0]["recorded_at"]) <= stamp(decision_at)
+                          else None)
             decisions.append(dict(decision_id=decision_id, association=link,
-                                  snapshot=context(s), user_viewed=None))
+                                  snapshot=context(s), user_viewed=None,
+                                  contemporaneous_plan=known_plan))
         # Resolve fill IDs to actual journal records (including corrections).
         ref_times = {r["record_id"]: r["recorded_at"] for r in records}
         ref_times.update({f["fill_id"]: f["executed_at"] for f in t["fills"]})
@@ -177,7 +183,8 @@ class TradingCoach:
         plan_timely = row["execution"]["plan_recorded_before_entry"]
         return dict(trade_id=tid, category=t["category"], cutoff_utc=cutoff,
             decision_time=dict(decisions=decisions,
-                contemporaneous_plan=t["plan"] if plan_timely else None,
+                contemporaneous_plan=next((d["contemporaneous_plan"] for d in decisions
+                    if first and d["decision_id"]==first["fill_id"]), None),
                 limitations=["Association is not proof the user viewed analysis.",
                              "Later journal notes are not contemporaneous market evidence."]),
             execution_review=dict(original_plan=t["plan"], plan_recorded_before_entry=plan_timely,
