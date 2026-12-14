@@ -12,7 +12,8 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from src.live_first_runtime import Orchestrator,Publication,stamp
 from src.live_first_sources import Synthetic,Mock
 
-def create_app(mode="synthetic", *, subscription=None, gaps=(), interval=1, workspace_directory=None, workspace_demo=False):
+def create_app(mode="synthetic", *, subscription=None, gaps=(), interval=1, workspace_directory=None, workspace_demo=False, record_synthetic=False):
+    if record_synthetic and (mode!='synthetic' or not workspace_directory): raise ValueError('recording requires explicit synthetic mode and workspace directory')
     if workspace_demo and (mode!="synthetic" or not workspace_directory): raise ValueError("demo requires synthetic mode and explicit workspace directory")
     if mode not in ("synthetic","mock","live"): raise ValueError("unknown mode")
     if mode=="live" and subscription not in ("sim","live"): raise ValueError("explicit subscription required")
@@ -33,7 +34,11 @@ def create_app(mode="synthetic", *, subscription=None, gaps=(), interval=1, work
                 from src.live_projectx import local_manager
                 source=local_manager(live=subscription=="live")
                 source.known_closed_gaps=tuple(gaps)
-            runtime=Orchestrator(mode,approved_gaps=source.gaps if mode!="live" else gaps,publication=publication)
+            recorder=None
+            if record_synthetic and app.state.workspace is not None:
+                from src.dashboard_workspace import SyntheticRecorder
+                recorder=SyntheticRecorder(app.state.workspace)
+            runtime=Orchestrator(mode,approved_gaps=source.gaps if mode!="live" else gaps,publication=publication,recorder=recorder)
             while not stop.is_set():
                 source.step()
                 manager=getattr(source,"manager",source)
@@ -53,6 +58,8 @@ def create_app(mode="synthetic", *, subscription=None, gaps=(), interval=1, work
             if source: source.close()
             if stop.is_set(): publication.set(dict(mode=mode,status="stopped",bundle=None))
             if runtime and runtime.recorder: runtime.recorder.close()
+            if stop.is_set() and record_synthetic and app.state.workspace is not None:
+                app.state.workspace.close()
     @asynccontextmanager
     async def lifespan(app):
         app.state.workspace=None
@@ -73,7 +80,7 @@ def create_app(mode="synthetic", *, subscription=None, gaps=(), interval=1, work
         finally:
             stop.set(); thread.join(timeout=10)
             publication.set(dict(mode=mode,status="stopped",bundle=None))
-            if app.state.workspace is not None:
+            if app.state.workspace is not None and (not thread.is_alive() or not record_synthetic):
                 app.state.workspace.close()
                 app.state.workspace=None
     app=FastAPI(lifespan=lifespan)
@@ -94,7 +101,8 @@ def create_app(mode="synthetic", *, subscription=None, gaps=(), interval=1, work
     @app.get("/api/health")
     def health():
         v=publication.get()
-        return {"mode":mode,"status":v["status"],"read_only":True,"persistent_recording":False}
+        w=getattr(app.state,"workspace",None)
+        return {"mode":mode,"status":v["status"],"read_only":True,"persistent_recording":bool(w and w.recording_status=="enabled"),"recording_status":w.recording_status if w else "disabled"}
     dist=Path(__file__).resolve().parents[1]/"dashboard"/"dist"
     if (dist/"assets").is_dir(): app.mount("/assets",StaticFiles(directory=dist/"assets"),name="assets")
     @app.get("/")
@@ -108,10 +116,10 @@ def main():
     p=argparse.ArgumentParser(); p.add_argument("--mode",choices=["synthetic","mock","live"],default="synthetic")
     p.add_argument("--subscription",choices=["sim","live"]); p.add_argument("--approved-gaps")
     p.add_argument("--workspace-directory"); p.add_argument("--workspace-demo",action="store_true")
-    p.add_argument("--practice-only",action="store_true")
+    p.add_argument("--practice-only",action="store_true"); p.add_argument("--record-synthetic",action="store_true")
     p.add_argument("--port",type=int,default=8765); a=p.parse_args()
     if a.practice_only:
-        if a.mode!="synthetic" or not a.workspace_directory or a.workspace_demo or a.subscription or a.approved_gaps:
+        if a.mode!="synthetic" or not a.workspace_directory or a.workspace_demo or a.subscription or a.approved_gaps or a.record_synthetic:
             p.error("isolated practice requires synthetic mode and a dedicated workspace directory")
         from src.dashboard_practice import create_practice_app
         import uvicorn
@@ -120,5 +128,5 @@ def main():
     gaps=json.loads(Path(a.approved_gaps).read_text()) if a.approved_gaps else []
     if a.mode=="live" and not a.approved_gaps: p.error("live requires explicitly reviewed closure intervals JSON")
     import uvicorn
-    uvicorn.run(create_app(a.mode,subscription=a.subscription,gaps=gaps,workspace_directory=a.workspace_directory,workspace_demo=a.workspace_demo),host="127.0.0.1",port=a.port,access_log=False)
+    uvicorn.run(create_app(a.mode,subscription=a.subscription,gaps=gaps,workspace_directory=a.workspace_directory,workspace_demo=a.workspace_demo,record_synthetic=a.record_synthetic),host="127.0.0.1",port=a.port,access_log=False)
 if __name__=="__main__": main()

@@ -144,3 +144,47 @@ def test_session_sequence_and_explicit_hindsight(workspace):
     assert later.status_code==200,later.text
     assert later.json()["data"]["label"].startswith("HINDSIGHT ONLY")
     assert later.json()["data"]["candle_count"]>base["candle_count"]
+
+def test_preferences_coach_goals_and_history(workspace):
+    w,c=workspace
+    base="/api/workspace"
+    assert c.get(base+"/preferences").json()["data"]["default_timeframe"]=="1m"
+    assert c.post(base+"/preferences",json={"default_timeframe":"5m","educational_mode":True,"replay_speed":10}).status_code==200
+    assert c.post(base+"/preferences",json={"provider_retention":True}).status_code==422
+    assert w.preferences()["replay_speed"]==10
+    goal=c.post(base+"/coach/goals",json={"category":"replay","text":"Respect planned size","rule_id":"position_size","confirm":True})
+    assert goal.status_code==200,goal.text
+    assert c.get(base+"/coach/goals",params=params()).json()["data"]["items"][0]["text"]=="Respect planned size"
+    assert c.get(base+"/coach/goals",params=params("actual")).json()["data"]["items"]==[]
+    body={**params(),"scope":"trade","subject":"dashboard-demo-trade","confirm":True}
+    result=c.post(base+"/coach/reviews",json=body)
+    assert result.status_code==200,result.text
+    review_id=result.json()["data"]["review_id"]
+    history=c.get(base+"/coach/reviews",params={**params(),"scope":"trade","subject":"dashboard-demo-trade"}).json()["data"]["items"]
+    assert history[0]["review_id"]==review_id
+    assert "body" not in history[0]
+    assert c.get(base+"/coach/reviews/"+review_id,params=params()).json()["data"]["body"]
+    assert c.get(base+"/coach/reviews/"+review_id,params={**params(),"cutoff_utc":at(0)}).status_code==404
+
+
+def test_synthetic_recorder_borrowed_store(tmp_path):
+    from src.dashboard_workspace import SyntheticRecorder
+    from src.live_first_app import create_app
+    import json
+    from pathlib import Path
+    with pytest.raises(ValueError): create_app("mock",workspace_directory=tmp_path,record_synthetic=True)
+    with pytest.raises(ValueError): create_app("synthetic",record_synthetic=True)
+    w=Workspace(tmp_path/"capture")
+    try:
+        rec=SyntheticRecorder(w)
+        snapshot=json.loads(Path("tests/fixtures/live_first/ready.json").read_text())
+        bundle={"snapshot":snapshot,"candles":{"1m":[snapshot["last_completed_candle"]]}}
+        rec.publish(bundle)
+        assert w.recording_status=="enabled"
+        assert w.store.latest_snapshot_at(snapshot["session_id"],snapshot["analysis_at_utc"])==snapshot
+        rec.close()
+        assert w.store.sessions_at(snapshot["analysis_at_utc"])
+        invalid={"snapshot":{"instrument":{"data_source":"projectx_live"}}}
+        rec.publish(invalid)
+        assert w.recording_status=="failed"
+    finally: w.close()

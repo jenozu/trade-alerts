@@ -14,6 +14,8 @@ from src.trading_journal import TradingJournal, OBSERVATIONS
 from src.journal_csv import preview_csv, import_csv
 from src.live_contracts import validate_instrument
 from src.performance_analytics import PerformanceAnalytics, summarize
+from src.trading_coach import RULES
+from src.live_contracts import canonical_bytes,digest
 from src.market_replay import MarketReplay
 
 Category = Literal["actual", "hypothetical", "replay"]
@@ -92,12 +94,15 @@ class Workspace:
         self.demo = demo
         self.instrument_source = instrument_source
         self.csv_preview = None
+        self.recording_status = 'disabled'
         self.slots = BoundedSemaphore(2)
         self.replay_lock = Lock()
         self.replay = None
         try:
             if self.store._one("SELECT name FROM sqlite_master WHERE type='table' AND name='isolated_practice_v1'"):
                 raise ValueError("Dedicated practice database cannot be opened by normal workspace")
+            with self.store._transaction():
+                self.store._db.execute('CREATE TABLE IF NOT EXISTS dashboard_preferences_v1 (id INTEGER PRIMARY KEY CHECK(id=1),payload BLOB NOT NULL,digest TEXT NOT NULL)')
             self.journal = TradingJournal(self.store)
             self.analytics = PerformanceAnalytics(self.journal)
             from src.trading_coach import TradingCoach
@@ -158,6 +163,21 @@ class Workspace:
         finally:
             self.slots.release()
 
+    def preferences(self):
+        with self.store._mutex:
+            row=self.store._one("SELECT payload,digest FROM dashboard_preferences_v1 WHERE id=1")
+            if row is None: return Preferences().dict()
+            value=json.loads(row["payload"])
+            if digest(value)!=row["digest"]: raise RecordingError("Preference integrity mismatch")
+            return Preferences(**value).dict()
+
+    def save_preferences(self,prefs):
+        value=prefs.dict()
+        with self.store._transaction():
+            self.store._db.execute("INSERT INTO dashboard_preferences_v1 VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,digest=excluded.digest",
+                                   (canonical_bytes(value),digest(value)))
+        return value
+
     def budget(self, category=None, session_id=None):
         # Reject oversized projections rather than silently truncate financial
         # totals or hold the recorder lock indefinitely. Pinned SQL read seam.
@@ -188,7 +208,8 @@ class Workspace:
                     raise HTTPException(422, "Session required")
                 self.budget(session_id=cmd.session_id)
                 self.replay = MarketReplay(self.store, cmd.session_id, mode="guided",
-                                           timeframe=cmd.timeframe or "1m")
+                                           timeframe=cmd.timeframe or self.preferences()["default_timeframe"])
+                self.replay.set_speed(self.preferences()["replay_speed"])
             else:
                 r = self.replay
                 if r is None:
@@ -227,6 +248,7 @@ def status(request: Request):
     return Envelope(data={"available": w is not None, "demo": bool(w and w.demo),
         "journal_write": w is not None, "observation_tags": list(OBSERVATIONS), "guided_replay": w is not None,
         "blind_practice": False, "provider_retention": False, "external_ai": False,
+        "recording_status":w.recording_status if w else "disabled",
         "reason": None if w else "Configure a private local workspace directory"})
 
 
@@ -367,16 +389,20 @@ def hindsight(request:Request,session_id:str,body:HindsightRequest):
 @router.get("/coach/trade/{trade_id}", response_model=Envelope)
 def coach_trade(request: Request, trade_id: str, category: Category, cutoff_utc: str):
     w, at = workspace(request), cutoff(cutoff_utc)
-    return Envelope(category=category,cutoff_utc=at,data=w.call(
-        lambda:w.coach.trade_review(trade_id,category=category,cutoff_utc=at)))
+    def run():
+        w.budget(category=category)
+        return w.coach.trade_review(trade_id,category=category,cutoff_utc=at)
+    return Envelope(category=category,cutoff_utc=at,data=w.call(run))
 
 
 @router.get("/coach/period", response_model=Envelope)
 def coach_period(request: Request, category: Category, cutoff_utc: str,
                  period: Literal["day","week","month"], key: str = Query(...,max_length=10)):
     w, at = workspace(request), cutoff(cutoff_utc)
-    return Envelope(category=category,cutoff_utc=at,data=w.call(
-        lambda:w.coach.period_review(category=category,cutoff_utc=at,period=period,key=key)))
+    def run():
+        w.budget(category=category)
+        return w.coach.period_review(category=category,cutoff_utc=at,period=period,key=key)
+    return Envelope(category=category,cutoff_utc=at,data=w.call(run))
 
 
 @router.post("/guided", response_model=Envelope)
@@ -615,6 +641,118 @@ def csv_import(request: Request,trade_id: str,body: CsvConfirm):
             w.csv_preview=None
             return {"result":import_csv(w.journal,trade_id,body.content.encode("utf-8"),**csv_options(body))}
     return Envelope(category=body.category,data=w.call(run))
+
+
+class Preferences(StrictBody):
+    default_timeframe: Frame = "1m"
+    educational_mode: bool = False
+    replay_speed: Literal[1,5,10,20,50,100] = 1
+
+
+class GoalCommand(StrictBody):
+    category: Category
+    text: str = Field(min_length=1,max_length=2000)
+    rule_id: Optional[str] = Field(default=None,max_length=100)
+    observation: Optional[str] = Field(default=None,max_length=100)
+    confirm: Literal[True]
+
+
+class ReviewCommand(StrictBody):
+    category: Category
+    scope: Literal["trade","day","week","month"]
+    subject: str = Field(min_length=1,max_length=200)
+    cutoff_utc: str = Field(max_length=64)
+    parent_id: Optional[str] = Field(default=None,max_length=200)
+    confirm: Literal[True]
+
+
+@router.get("/preferences",response_model=Envelope)
+def preferences(request:Request):
+    w=workspace(request)
+    return Envelope(data=w.call(w.preferences))
+
+
+@router.post("/preferences",response_model=Envelope)
+def update_preferences(request:Request,body:Preferences):
+    same_origin(request)
+    w=workspace(request)
+    return Envelope(data=w.call(lambda:w.save_preferences(body)))
+
+
+@router.get("/coach/goals",response_model=Envelope)
+def goals(request:Request,category:Category,cutoff_utc:str):
+    w,at=workspace(request),cutoff(cutoff_utc)
+    def run():
+        with w.store._mutex:
+            rows=w.store._db.execute("SELECT payload,digest FROM coach_goals WHERE category=? AND recorded_at<=? ORDER BY recorded_at,goal_id LIMIT 101",(category,at)).fetchall()
+            if len(rows)>100: raise HTTPException(413,"Goal list exceeds interactive budget")
+            items=[]
+            for row in rows:
+                value=json.loads(row["payload"])
+                if digest(value)!=row["digest"]: raise RecordingError("Goal integrity mismatch")
+                items.append(value)
+            return {"items":items,"rules":list(RULES),"observations":list(OBSERVATIONS)}
+    return Envelope(category=category,cutoff_utc=at,data=w.call(run))
+
+
+@router.post("/coach/goals",response_model=Envelope)
+def create_goal(request:Request,body:GoalCommand):
+    same_origin(request)
+    w=workspace(request)
+    return Envelope(category=body.category,data=w.call(lambda:w.coach.define_goal(**body.dict(exclude={"confirm"}))))
+
+
+@router.post("/coach/reviews",response_model=Envelope)
+def save_review(request:Request,body:ReviewCommand):
+    same_origin(request)
+    w,at=workspace(request),cutoff(body.cutoff_utc)
+    def run():
+        w.budget(category=body.category)
+        fields=body.dict(exclude={"confirm","cutoff_utc"})
+        return w.coach.save_review(cutoff_utc=at,**fields)
+    return Envelope(category=body.category,cutoff_utc=at,data=w.call(run))
+
+
+@router.get("/coach/reviews",response_model=Envelope)
+def review_history(request:Request,category:Category,scope:Literal["trade","day","week","month"],subject:str,cutoff_utc:str):
+    w,at=workspace(request),cutoff(cutoff_utc)
+    def run():
+        with w.store._mutex:
+            records=w.store._db.execute("SELECT review_id FROM coach_reviews WHERE category=? AND scope=? AND subject=? AND generated_at<=? ORDER BY generated_at DESC,review_id DESC LIMIT 100",(category,scope,subject,at)).fetchall()
+            return {"items":[{k:v for k,v in w.coach.get_review(row[0],category=category).items() if k!="body"} for row in records]}
+    return Envelope(category=category,cutoff_utc=at,data=w.call(run))
+
+
+@router.get("/coach/reviews/{review_id}",response_model=Envelope)
+def review_detail(request:Request,review_id:str,category:Category,cutoff_utc:str):
+    w,at=workspace(request),cutoff(cutoff_utc)
+    def run():
+        review=w.coach.get_review(review_id,category=category)
+        if stamp(review["generated_at"])>at: raise HTTPException(404,"Review not visible at cutoff")
+        return review
+    return Envelope(category=category,cutoff_utc=at,data=w.call(run))
+
+
+class SyntheticRecorder:
+    """Borrowed app-owned writer; synthetic-only, isolated from publication failures."""
+    def __init__(self,workspace):
+        self.workspace=workspace
+        workspace.recording_status="enabled"
+
+    def publish(self,bundle):
+        if self.workspace.recording_status!="enabled": return
+        try:
+            if bundle["snapshot"]["instrument"]["data_source"]!="synthetic":
+                raise ValueError("Non-synthetic recording forbidden")
+            self.workspace.store.publish(bundle)
+        except Exception:
+            # No provider payload or private data in logs/status. A capture
+            # failure is explicit and sticky; never silently resume recording.
+            self.workspace.recording_status="failed"
+
+    def close(self):
+        # Lifespan, not runtime, owns the database.
+        pass
 
 
 def install_workspace(app):
