@@ -9,7 +9,8 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from .live_contracts import digest
-from .trading_journal import JournalError, require, identifier, fill_data, calculate_metrics
+from .trading_journal import require, identifier, fill_data, calculate_metrics
+from .session_storage import now
 
 REQUIRED = {"side","timestamp","price","quantity","contract"}
 OPTIONAL = {"execution_id","commission","fees","reason"}
@@ -71,6 +72,7 @@ def _prepare(journal, trade_id, content, *, mapping, source, scope, zone=None,
                               price=val("price"),quantity=int(val("quantity")),
                               commission=val("commission"),fees=val("fees"),reason=val("reason"),
                               provenance=origin)
+                require(f["executed_at"] <= now(),"future execution")
                 rows.append(dict(row=line,source_key=key,fill=f,status="new"))
             except (ValueError,TypeError,KeyError,ArithmeticError) as exc:
                 result["errors"].append(dict(row=line,error=str(exc)))
@@ -102,15 +104,18 @@ def _prepare(journal, trade_id, content, *, mapping, source, scope, zone=None,
                 r["status"] = "duplicate"
                 f["fill_id"] = old["fill_id"]
                 continue
-            if f["provenance"]["external_execution_id"] is None:
-                for other,old in all_originals:
-                    if other["instrument"]["contract_id"] != trade["instrument"]["contract_id"]:
-                        continue
-                    prov = old.get("provenance") or {}
-                    if prov.get("file_sha256") == sha and prov.get("source")==source and prov.get("scope")==scope:
-                        continue
-                    require(not all(old[k]==f[k] for k in signature_fields),
-                            "possible duplicate across files/manual entry; reconcile explicitly")
+            for other,old in all_originals:
+                if other["instrument"]["contract_id"] != trade["instrument"]["contract_id"]:
+                    continue
+                prov = old.get("provenance") or {}
+                if prov.get("file_sha256") == sha and prov.get("source")==source and prov.get("scope")==scope:
+                    continue
+                if (f["provenance"]["external_execution_id"] is not None and
+                        prov.get("external_execution_id") is not None and
+                        prov.get("source")==source and prov.get("scope")==scope):
+                    continue  # distinct authoritative IDs may have identical economics
+                require(not all(old[k]==f[k] for k in signature_fields),
+                        "possible duplicate across files/manual entry; reconcile explicitly")
             prior[key] = (trade_id,f)
             trade["fills"].append(f)
             calculate_metrics(trade)

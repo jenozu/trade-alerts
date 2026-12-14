@@ -1,0 +1,73 @@
+name: Verify Live First trading journal
+on:
+  pull_request:
+    paths:
+      - 'src/trading_journal.py'
+      - 'src/journal_csv.py'
+      - 'tests/test_trading_journal.py'
+      - 'examples/live_first_trading_journal.py'
+      - '.github/workflows/verify-trading-journal.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    env:
+      GIT_AUTHOR_NAME: CI Fixture
+      GIT_AUTHOR_EMAIL: ci-fixture@example.invalid
+      GIT_COMMITTER_NAME: CI Fixture
+      GIT_COMMITTER_EMAIL: ci-fixture@example.invalid
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt playwright
+      - name: Journal, storage and shared contracts
+        run: python -m pytest -q tests/test_trading_journal.py tests/test_session_storage.py tests/test_live_contracts.py
+      - name: Synthetic dashboard example
+        run: python -m examples.live_first_trading_journal
+      - name: Full repository regression
+        if: always()
+        run: python -m pytest -q
+  windows-journal:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt
+      - run: python -m pytest -q tests/test_trading_journal.py tests/test_session_storage.py
+      - run: python -m examples.live_first_trading_journal
+  pinned-application:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    env:
+      GIT_AUTHOR_NAME: CI Fixture
+      GIT_AUTHOR_EMAIL: ci-fixture@example.invalid
+      GIT_COMMITTER_NAME: CI Fixture
+      GIT_COMMITTER_EMAIL: ci-fixture@example.invalid
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: journal
+      - uses: actions/checkout@v4
+        with:
+          ref: bd8106d8f66fdf4e1c55dc86564662b2a88f9bbf
+          path: integration
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Overlay only journal and recorder
+        run: |
+          cp journal/src/session_storage.py journal/src/session_storage_v1.sql journal/src/trading_journal.py journal/src/journal_csv.py integration/src/
+          cp journal/tests/test_session_storage*.py journal/tests/test_trading_journal.py integration/tests/
+      - run: python -m pip install -r requirements.txt -r requirements-live-integration.txt playwright
+        working-directory: integration
+      - name: Pinned compatibility
+        run: python -m pytest -q tests/test_trading_journal.py tests/test_session_storage_integration.py tests/test_live_first_runtime.py
+        working-directory: integration

@@ -46,7 +46,10 @@ def decimal(value, *, tick=False, positive=False):
         require(not tick or n % Decimal(".25") == 0, "MNQ price off tick grid")
     except (InvalidOperation, ValueError, TypeError) as exc:
         raise JournalError("invalid numeric value") from exc
-    return format(n.normalize(), "f") if n else "0"
+    require(len(n.as_tuple().digits) <= 24 and -12 <= n.adjusted() <= 12,
+            "numeric value outside supported precision/range") if n else None
+    s = format(n, "f") if n else "0"
+    return s.rstrip("0").rstrip(".") if "." in s else s
 
 
 def quantity(n):
@@ -124,6 +127,10 @@ def calculate_metrics(trade):
         first = last = None
         first_price = None
         first_quantity = None
+        opening_cost_basis = Decimal(0)
+        opening_quantity = 0
+        opening_stop_valid = True
+        original_stop = trade["plan"]["stop"]
         # The caller supplies exchange/CSV row ordering for same timestamps.
         # Do not reorder by price, side or inferred intrabar movement.
         for f in trade["fills"]:
@@ -135,6 +142,11 @@ def calculate_metrics(trade):
             if f["side"] == entry_side:
                 if first is None:
                     first, first_price, first_quantity = at, px, q
+                if not exited:
+                    opening_cost_basis += px*q
+                    opening_quantity += q
+                    if original_stop is not None and sign*(px-Decimal(original_stop)) <= 0:
+                        opening_stop_valid = False
                 lots.append([q, px, cost, q])
                 entered += q
                 position += q
@@ -166,7 +178,7 @@ def calculate_metrics(trade):
         gross = pnl_points*multiplier if exited else None
         net = gross-allocated if gross is not None and fees_known else None
         p = trade["plan"]
-        initial_risk = actual_first_risk = None
+        initial_risk = actual_first_risk = actual_opening_risk = None
         # Retrospective user-declared plan time is not proof of contemporaneous recording.
         timely = p["planned_at"] is not None and (first is None or p["planned_at"] <= first)
         if timely and p["stop"] is not None:
@@ -177,6 +189,8 @@ def calculate_metrics(trade):
                     initial_risk = risk*p["quantity"]*multiplier
             if first_price is not None and sign*(first_price-stop) > 0:
                 actual_first_risk = sign*(first_price-stop)*first_quantity*multiplier
+            if opening_quantity and opening_stop_valid:
+                actual_opening_risk = sign*(opening_cost_basis-stop*opening_quantity)*multiplier
         def out(n):
             return None if n is None else format(n, "f")
         def divide(n, d):
@@ -198,6 +212,7 @@ def calculate_metrics(trade):
                     total_execution_costs_usd=out(total_fees),
                     initial_planned_risk_usd=out(initial_risk),
                     actual_first_fill_risk_at_original_stop_usd=out(actual_first_risk),
+                    actual_opening_risk_at_original_stop_usd=out(actual_opening_risk),
                     realized_gross_r=divide(gross,initial_risk),
                     realized_net_r=divide(net,initial_risk),
                     holding_seconds=(datetime.fromisoformat(last)-datetime.fromisoformat(first)).total_seconds()
@@ -361,7 +376,11 @@ class TradingJournal:
             f = fill_data(fill_id=fill_id,provenance=previous["provenance"],**values)
             require(f["executed_at"] <= now(),"future execution")
             trade["fills"] = [f if x["fill_id"] == fill_id else x for x in trade["fills"]]
-            calculate_metrics(trade)
+            metrics = calculate_metrics(trade)
+            for stop in trade["stops"]:
+                require(metrics["entry_at"] is not None and stop["changed_at"] >= metrics["entry_at"]
+                        and (metrics["exit_at"] is None or stop["changed_at"] <= metrics["exit_at"]),
+                        "correction would invalidate stop history")
             return self._append(trade_id,"correction",dict(fill_id=fill_id,replacement=f,
                                                            reason=correction_reason))
 
