@@ -106,3 +106,11 @@ Use coach.save_replay_attempt_review(practice, reveal_future=True,
 parent_id=...) to persist a current explicitly revealed practice report and
 retrieve revisions via history(category="replay",scope="practice",subject=attempt_id).
 No arbitrary historical checkpoint wall-clock cutoff is claimed.
+
+Combined CI also overlays the unchanged integration test
+tests/test_replay_analytics_combined.py from validation commit
+78a1ad63a0a6de3715b66e1d2fcd7e1d3280e2e3. The adapter verifies simulated fill
+provenance against the attempt's high-water mark and candle event reference,
+rejecting manually injected replay ledger fills. This verifies source
+association, not exchange execution or tick fidelity. Contextual AI catalog
+includes replay decision and hindsight sections with distinct phases.

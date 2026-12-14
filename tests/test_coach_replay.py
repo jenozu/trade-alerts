@@ -81,3 +81,26 @@ def test_saved_attempt_revisions(practice):
     assert len(c.history(category="replay",scope="practice",subject=p.attempt_id))==2
     with pytest.raises(ValueError):
         c.get_review(a["review_id"],category="actual")
+
+def test_replay_education_package(practice):
+    c,p=practice
+    p.submit(size=1)
+    p.step_candle()
+    p.set_mode("review")
+    r=c.replay_attempt_review(p,reveal_future=True)
+    package=c.educational_package(r)
+    assert package["category"]=="replay"
+    assert any(x["phase"]=="decision_time" for x in package["items"])
+    assert any(x["phase"]=="hindsight" for x in package["items"])
+    assert c.explain(r)["status"]=="deterministic"
+
+def test_unverified_external_fill_rejected(practice):
+    c,p=practice
+    p.submit(size=1)
+    p.step_candle()
+    tid=p.view()["practice"]["trade"]["trade_id"]
+    # A manual replay journal fill is not an execution produced by the attempt.
+    c.journal.add_fill(tid,side="buy",quantity=1,price=20005,executed_at=at(60))
+    p.set_mode("review")
+    with pytest.raises(ValueError,match="unverified simulator fill"):
+        c.replay_attempt_review(p,reveal_future=True)

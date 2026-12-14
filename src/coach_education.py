@@ -151,6 +151,18 @@ def educational_package(review):
         entries.append(dict(id="item:"+str(len(entries)+1),text=text,evidence_ids=list(dict.fromkeys(refs)),
             phase=phase,uncertainty=uncertainty,reflection=question))
     trades=review.get("trades",[review] if "trade_id" in review else [])
+    if "attempt_id" in review:
+        trades=[review["practice"]] if review.get("practice") else []
+        for d in review.get("decisions",[]):
+            for e in d.get("education",[]):
+                if e["status"]=="recorded_context":
+                    emit(e["explanation"],e["evidence_ids"],e["phase"],e["uncertainty"],
+                         "What was available at this practice decision, and what had you actually revealed?")
+        for group in review.get("hindsight",{}).get("snapshots",[]):
+            for e in group:
+                if e["status"]=="recorded_context":
+                    emit(e["explanation"],e["evidence_ids"],e["phase"],e["uncertainty"],
+                         "What did later evidence show that was not known earlier?")
     for t in trades:
         for d in t["decision_time"]["decisions"]:
             for e in d.get("education",[]):

@@ -74,6 +74,22 @@ def review_attempt(coach, practice, *, reveal_future=False):
         if trade:
             require(trade["category"]=="replay" and trade["trade_id"]==state["trade_id"],
                     "not this attempt's replay trade")
+            # The replay adapter must not certify a manually added journal fill
+            # as a simulator-produced fill. Check its recorded event identity
+            # and the original attempt's simulated high-water mark.
+            for f in trade["fills"]:
+                prov=f.get("provenance")
+                require(isinstance(prov,dict) and prov.get("source")=="synthetic_replay"
+                        and f["fill_id"].startswith(aid+":fill:")
+                        and type(prov.get("sequence")) is int,
+                        "unverified simulator fill provenance")
+                require((stamp(f["executed_at"]),prov["sequence"])<=tuple(state["highwater"]),
+                        "simulated fill beyond attempt frontier")
+                events=coach.storage.events_at(state["session"],f["executed_at"],
+                                                through_sequence=prov["sequence"])
+                require(any(e["event_id"]==prov.get("event_id") and e["sequence"]==prov["sequence"]
+                            and e["kind"]=="candle" and stamp(e["available_at_utc"])==stamp(f["executed_at"])
+                            for e in events),"unresolved simulator fill event")
             review=coach.trade_review(trade["trade_id"],category="replay",cutoff_utc=cutoff)
             # Explicit original practice plan was created before simulated orders,
             # despite journal wall-clock timestamp being later than market time.
