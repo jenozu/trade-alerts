@@ -16,3 +16,8 @@ S-002: invalidation checks latest_price and thesis flags, not explicit candidate
 S-003: contract validates completed evidence references but not family-specific semantics or chronology of checklist (live_contracts.py:314–317,415–419). Contract intentionally delegates transition meaning to engine; test producer and consumer boundaries before calling defect.
 ## Missing evidence
 TradingView original exported series, production resampling parity, true candle-derived four directional setup paths, underlying structure/liquidity causality, runtime gap recovery, independent CI logs. No release verdict beyond insufficient evidence.
+
+## Evidence update
+F-001 independently reproduced in run 49422387018 job 152125904020; remains OPEN, not remediated. Runtime compensation investigation pending.
+## External owner-reported observations (not independent findings)
+E-001: Windows ProjectX live quotes may contain changed fields only; original app reportedly crashed at first quote and reconnected repeatedly. E-002: trade messages can contain batches. Local fix 3645b6c reportedly added two tests, 45 passed and later diagnostic fetched 12,286 one-minute candles. Commit not pushed; inspect pinned original parser and independently test payload shapes; do not certify fix. E-003: March MNQ pre-roll history reportedly has 1,060 missing intervals. Gap rejection is intentional until classified; no blanket closure approval or cross-contract stitching authorized. Controlled rollover observation configuration local/in development; investigate exact-contract warmup, stale behavior and state recovery.

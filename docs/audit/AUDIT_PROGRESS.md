@@ -1,3 +1,5 @@
 # Audit progress — 2026-12-14
 Baseline registers committed at fa6e3b26397349add1e4fe276ed93cf068fb195e. Batch 1 PARTIAL: inspected integrated PR34 source at 027108f2ab62acfc59a7cb6c97bf6b51968882ec, compared to master and contract specification; recorded static findings and independent test probes. No batch declared complete.
 Next: inspect production resampling/data_clock, structure, liquidity, swings, FVG, bias, scorer, planner remaining functions and configs; original trading methodology in trade-brain/trading; compare PR24/26 heads with PR34; run and inspect independent workflow logs; candle-derived end-to-end reversal/continuation/invalidation and suffix perturbation tests. Then Batch 2, followed by 3–7. No release approval. No production edits.
+
+Checkpoint: draft PR #35 opened https://github.com/jenozu/trade-alerts/pull/35. Independent logs verified 3 passed, 5 warnings, F-001 reproduced. External Windows observations E-001–003 recorded, not independently verified. Continue unfinished Batch 1 and inspect runtime backfill before Batch 2 completion.

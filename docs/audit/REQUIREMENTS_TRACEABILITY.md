@@ -19,3 +19,5 @@ Not comprehensive denominator; no overall percentage.
 |DATA-1|Recover missing completed bars|live_first_analysis.py:205–208,224–225,314–318|Failed at engine instance F-001|
 |PROV-1|Versioned precise strategy provenance|live_first_analysis.py:260–261|Partial F-003|
 |TEST-1|Independent execution on exact revision|audit workflow committed, results pending|Unverified|
+
+Evidence update: SNR-1 independent synthetic oracle verified for two signs and four cutoffs each; external parity still missing. DATA-1 engine failure reproduced (not fixed). TEST-1 initial three probes executed at exact PR34 SHA; comprehensive verification pending. E-001/002/003 owner-reported, feed investigation pending.
