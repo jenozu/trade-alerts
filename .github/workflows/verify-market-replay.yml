@@ -63,6 +63,7 @@ jobs:
         run: |
           cp journal/src/session_storage.py journal/src/session_storage_v1.sql journal/src/trading_journal.py journal/src/journal_csv.py journal/src/market_replay.py journal/src/blind_practice.py integration/src/
           cp journal/tests/test_session_storage*.py journal/tests/test_trading_journal.py journal/tests/test_market_replay.py integration/tests/
+          mkdir -p integration/examples
           cp journal/examples/live_first_market_replay.py integration/examples/
       - run: python -m pip install -r requirements.txt -r requirements-live-integration.txt playwright
         working-directory: integration
