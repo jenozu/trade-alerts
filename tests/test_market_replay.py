@@ -277,3 +277,31 @@ def test_hindsight_blocks_new_decisions(recorded):
     p.set_mode("blind")
     with pytest.raises(ReplayError,match="hindsight"):
         p.submit(size=1)
+
+
+def test_review_seek_cannot_resume_blind_attempt(recorded):
+    store,sid = recorded
+    p = practice(store,sid)
+    p.submit(size=1)
+    p.set_mode("review")
+    p.seek(at(120))
+    assert p.view()["hindsight_exposed"]
+    assert p.journal.list(category="replay")[0]["fills"] == []
+    p.seek(T)
+    p.set_mode("blind")
+    with pytest.raises(ReplayError,match="hindsight"):
+        p.submit(size=1)
+
+
+def test_review_comparison_is_sequence_bounded(recorded):
+    store,sid = recorded
+    p = practice(store,sid)
+    p.submit(size=1)
+    p.step_candle()
+    p.note("later decision")
+    p.seek(T)
+    p.set_mode("review")
+    result = p.review()
+    assert result["practice_at_cursor"] is None
+    assert len(result["decision_time_comparison"]) == 2
+    assert all(x["analysis"]["revision"] == 0 for x in result["decision_time_comparison"])
