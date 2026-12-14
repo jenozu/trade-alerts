@@ -77,3 +77,20 @@ reports/
 
 # Local/remote automation run records (GitHub Actions stores small copies as artifacts)
 .automation-runs/
+
+# Private local session recording and journal artifacts
+session-recordings/
+private-recordings/
+private-trading/
+synthetic-output/
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3-wal
+*.sqlite3-shm
+*.sqlite3-journal
+*.db
+*.db-wal
+*.db-shm
+writer.lock
