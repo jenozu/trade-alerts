@@ -5,6 +5,7 @@ Amounts are USD decimal strings. No provider access, strategy or coach logic.
 from __future__ import annotations
 
 from collections import defaultdict, Counter
+import json
 from datetime import datetime, date, timedelta
 from decimal import Decimal, localcontext
 from zoneinfo import ZoneInfo
@@ -22,7 +23,8 @@ IDENTITY = ("contract_id", "contract_name", "rollover_id", "tick_size",
 DIMENSIONS = ("trading_date", "time_of_day", "day_of_week", "direction",
               "family", "setup", "contract_quantity", "planned_risk",
               "holding_seconds", "confirmation_status", "snr_direction",
-              "snr_alignment", "htf_context", "observation", "adherence")
+              "snr_alignment", "htf_context", "observation", "adherence") + tuple(
+                  "snr_direction_"+tf for tf in ("1m","5m","15m","30m","1h","4h"))
 
 
 def dt(value):
@@ -93,15 +95,15 @@ def execution_quality(trade, records, snapshot, scenario):
     first = fills[0] if fills else None
     timely = bool(first and p["planned_at"] and p["planned_at"] <= first["executed_at"]
                   and records[0]["recorded_at"] <= first["executed_at"])
-    refs = [records[0]["record_id"]] + ([first["fill_id"]] if first else [])
+    refs = [records[0]["record_id"]] + [f["fill_id"] for f in fills]
     peak = m["peak_position_quantity"] if first else None
     size = None if peak is None or p["quantity"] is None else peak > p["quantity"]
     planned = dec(m["initial_planned_risk_usd"])
     opening = dec(m["actual_opening_risk_at_original_stop_usd"])
     risk = None if planned is None or opening is None else opening > planned
     checks = {
-        "position_size": compare(size, timely, "peak quantity exceeds original planned quantity", refs),
-        "opening_risk": compare(risk, timely, "opening risk at original stop exceeds planned risk", refs),
+        "position_size": compare(size, timely, "comparison of peak quantity with original planned quantity", refs),
+        "opening_risk": compare(risk, timely, "comparison of opening risk at original stop with planned risk", refs),
     }
     for key in ("confirmation", "entry_zone", "invalidation"):
         checks[key] = assessment("unavailable", "no explicit scenario selection in journal")
@@ -189,7 +191,7 @@ def excursions(trade, candles, cutoff):
         c = bars[at]
         moves = [sign*(dec(c[k])-px) for k in ("high", "low")]
         hi_f, hi_a = max(hi_f, *moves), max(hi_a, *[-v for v in moves])
-        if at >= start and dt(c["close_utc"]) < end:
+        if at > start and dt(c["close_utc"]) < end:
             lo_f, lo_a = max(lo_f, *moves), max(lo_a, *[-v for v in moves])
     multiplier = dec(trade["instrument"]["point_multiplier"])*entry["quantity"]
     def bounds(lo, hi, scale=Decimal(1)):
@@ -199,6 +201,24 @@ def excursions(trade, candles, cutoff):
                 mfe_points=bounds(lo_f,hi_f), mae_points=bounds(lo_a,hi_a),
                 mfe_usd=bounds(lo_f,hi_f,multiplier), mae_usd=bounds(lo_a,hi_a,multiplier),
                 giveback_usd=bounds(lo_f-exit_move,hi_f-exit_move,multiplier))
+
+
+def overlapping_gap(storage, session_id, cutoff, start, end):
+    def overlaps(a,b):
+        return dt(a)<dt(end) and dt(b)>dt(start)
+    if any(overlaps(g["last_known"],g["detected"])
+           for g in storage.gaps_at(session_id,cutoff)):
+        return True
+    # Producer gaps are feed events rather than restart gap table rows.
+    for event in storage.events_at(session_id,cutoff,kinds=("feed",)):
+        try:
+            message=json.loads(event["details"]["message"])
+        except (ValueError,TypeError):
+            continue
+        if isinstance(message,dict) and message.get("type")=="recording_gap":
+            if overlaps(message["start_utc"],message["detected_utc"]):
+                return True
+    return False
 
 
 def realized_events(trade):
@@ -285,6 +305,8 @@ def summarize(rows, events=None, fills=None):
         gross=metric(e["gross"] for e in events), net=metric(e["net"] for e in events),
         commissions=metric(f["commission"] for f in fills), fees=metric(f["fees"] for f in fills),
         planned_risk=metric(r["metrics"]["initial_planned_risk_usd"] for r in executed),
+        total_gross_r=metric(r["metrics"]["realized_gross_r"] for r in closed),
+        total_net_r=metric(r["metrics"]["realized_net_r"] for r in closed),
         average_gross_r=metric((r["metrics"]["realized_gross_r"] for r in closed),"mean"),
         average_net_r=metric((r["metrics"]["realized_net_r"] for r in closed),"mean"),
         holding_seconds=metric((r["metrics"]["holding_seconds"] for r in closed),"mean"),
@@ -395,13 +417,14 @@ class PerformanceAnalytics:
                                 snr_direction=snr.get("1m"), snr_alignment=snapshot["alignment"] if snapshot else None,
                                 htf_context=snapshot["htf_context"] if snapshot else None,
                                 observation=sorted(counts), adherence=quality["adherence"])
+                    dims.update({"snr_direction_"+tf:snr.get(tf)
+                                 for tf in ("1m","5m","15m","30m","1h","4h")})
                     candles = []
                     if link and m["status"]=="closed":
                         candles = self.journal.storage.candles_at(link["session_id"],cutoff,timeframe="1m")
                     exc = excursions(trade,candles,cutoff)
-                    if link and m["status"]=="closed" and any(
-                        dt(g["last_known"]) < dt(m["exit_at"]) and dt(g["detected"]) > dt(m["entry_at"])
-                        for g in self.journal.storage.gaps_at(link["session_id"],cutoff)):
+                    if link and m["status"]=="closed" and overlapping_gap(
+                        self.journal.storage,link["session_id"],cutoff,m["entry_at"],m["exit_at"]):
                         exc = excursions(trade,[],cutoff)
                         exc["reason"]="recorded gap overlaps holding window"
                     result.append(dict(trade_id=tid, category=category, instrument=trade["instrument"],
@@ -465,6 +488,8 @@ class PerformanceAnalytics:
                 s["closed_in_period"]=len(completed)
                 s["closed_in_period_outcomes"]={k:outcomes(completed,k+"_realized_usd")
                                                 for k in ("gross","net")}
+                s["closed_in_period_total_net_r"]=metric(r["metrics"]["realized_net_r"] for r in completed)
+                s["closed_in_period_total_gross_r"]=metric(r["metrics"]["realized_gross_r"] for r in completed)
                 s["closed_in_period_average_net_r"]=metric(
                     (r["metrics"]["realized_net_r"] for r in completed),"mean")
                 ranked=[r for r in completed if r["metrics"]["net_realized_usd"] is not None]
@@ -541,6 +566,7 @@ LIMITATIONS = [
     "Equity is cumulative realized change from zero, not account balance; simultaneous exits grouped, unknown net blocks subsequent net curve.",
     "Entry cohorts may finish in later periods; outcomes use report cutoff, not historical end of each cohort period.",
     "Scenario selection is not explicit in journal v1; snapshot associations do not prove what the trader saw or intended.",
+    "Recorded alignment is supplied by the snapshot producer, not recalculated or independently verified for completed bars.",
     "Retrospective plans and self-reported tags are not verified contemporaneous behaviour. No causal or psychological inference.",
     "No claim of plan adherence from absence of evidence; no statistical significance or profitability optimization.",
     "Excursions only for single entry/full exit with complete associated 1m holding-window bars; OHLC bounds not exact execution sequence.",
