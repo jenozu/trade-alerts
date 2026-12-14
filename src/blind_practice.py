@@ -39,6 +39,7 @@ class BlindPractice:
                                    "ORDER BY n DESC LIMIT 1", (attempt_id,))
                 require(row is not None, "unknown attempt")
                 self._state = decode(row)
+                self._checkpoint = row["n"]
                 require(session_id is None or session_id == self._state["session"], "attempt/session mismatch")
                 self._replay = MarketReplay(storage, self._state["session"], start=self._state["start"])
                 require(self._state["dataset"] == self._fingerprint(), "recording changed; start a new attempt")
@@ -59,7 +60,7 @@ class BlindPractice:
                 self._state = dict(attempt="replay:"+uuid4().hex, session=session_id,
                     dataset=self._fingerprint(), start=r.start, cursor=cursor, highwater=cursor.copy(),
                     mode="blind", timeframe="1m", speed=1.0, revealed=False,
-                    assisted=False, hindsight=False, trade_id=None, orders=[], targets=[],
+                    assisted=False, hindsight=False, repeat_recording=False, trade_id=None, orders=[], targets=[],
                     stop=None, bracket_at=None, decisions=[], ambiguities=[], notes=[],
                     blocked=None, last_close=stamp(bars[-1]["close_utc"]) if bars else None,
                     slippage_ticks=slippage_ticks, cap=max_fill_per_bar,
@@ -78,18 +79,22 @@ class BlindPractice:
     def _save(self, action):
         s = self._state
         s["action"] = action
-        self.storage._db.execute("INSERT INTO replay_checkpoints_v1(attempt,payload,digest) VALUES(?,?,?)",
-                                 (s["attempt"], canonical_bytes(s), digest(s)))
+        self._checkpoint = self.storage._db.execute("INSERT INTO replay_checkpoints_v1(attempt,payload,digest) VALUES(?,?,?)",
+                                 (s["attempt"], canonical_bytes(s), digest(s))).lastrowid
 
     def _atomic(self, action, fn):
         previous = deepcopy(self._state)
+        checkpoint = self._checkpoint
         try:
             with self.storage._transaction():
+                row = self.storage._one("SELECT max(n) FROM replay_checkpoints_v1 WHERE attempt=?", (self.attempt_id,))
+                require(row[0] == checkpoint, "attempt advanced elsewhere; reopen")
                 result = fn()
                 self._save(action)
                 return result
         except BaseException:
             self._state = previous
+            self._checkpoint = checkpoint
             raise
 
     def _controls(self, action, fn):
@@ -157,8 +162,7 @@ class BlindPractice:
             commission_per_contract=s["commission"], fee_per_contract=s["fee"],
             slippage_ticks=s["slippage_ticks"], max_fill_per_bar=s["cap"])
         # A repeated recording is never advertised as genuinely blind.
-        other._replay._future_seen = True
-        other._controls("repeat_recording", lambda: None)
+        other._atomic("repeat_recording", lambda: other._state.update(repeat_recording=True))
         return other
 
     def _trade(self):
@@ -185,7 +189,7 @@ class BlindPractice:
         exposed = s["mode"] != "blind" or s["revealed"]
         d = dict(id=f"{s['attempt']}:decision:{len(s['decisions'])+1}", kind=kind,
             at=s["cursor"][0], sequence=s["cursor"][1], reasoning=reasoning,
-            assisted=s["assisted"], analysis_shown=exposed,
+            assisted=s["assisted"], analysis_shown=exposed, repeat_recording=s["repeat_recording"],
             snapshot_id=snap["snapshot_id"] if snap else None,
             analysis_origin=snap["provenance"]["analysis_origin"] if snap else None,
             confirmation=snap["setup_state"] if snap else None,
@@ -345,14 +349,15 @@ class BlindPractice:
         if pos and s["bracket_at"] > start:
             self._block(e,"stop adjustment inside unresolved candle")
             return
-        if pos and stop_hit and target_hits:
+        target_touches = any(hi >= D(x["price"]) if sign==1 else lo <= D(x["price"]) for x in s["targets"])
+        if pos and stop_hit and target_touches:
             self._block(e,"stop and target both touched", policy="stop_first",
                         assumed_price=str(adverse_stop), assumed_quantity=min(pos,cap))
             return
         if pos and stop_hit:
             # Competing exit orders cannot be sequenced against a stop from OHLC.
-            if any(o["exit"] and o["decision"]["at"] <= start for o in s["orders"]):
-                self._block(e,"manual exit versus protective stop ordering",
+            if any(o["decision"]["at"] <= start for o in s["orders"]):
+                self._block(e,"pending order versus protective stop ordering",
                             policy="stop_first", assumed_price=str(adverse_stop),
                             assumed_quantity=min(pos,cap))
                 return
@@ -429,7 +434,7 @@ class BlindPractice:
     def _feedback(self):
         s = self._state
         t = self._trade()
-        return dict(attempt_id=s["attempt"], trade=t, decisions=deepcopy(s["decisions"]),
+        return dict(attempt_id=s["attempt"], repeat_recording=s["repeat_recording"], trade=t, decisions=deepcopy(s["decisions"]),
                     ambiguities=deepcopy(s["ambiguities"]), blocked=s["blocked"],
                     planned_quantity=t["plan"]["quantity"] if t else None,
                     simulated_peak_quantity=t["metrics"]["peak_position_quantity"] if t else None,
