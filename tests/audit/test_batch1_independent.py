@@ -188,3 +188,79 @@ def test_reproduce_f006_trade_batch():
     trades=[dict(symbolId="F.US.MNQ",timestamp=t.isoformat(),price=p,volume=1,type=0) for p in (20000,20000.25)]
     with pytest.raises(FeedError,match="invalid_event_shape"):
         s.ingest("GatewayTrade",[CID,trades],t)
+
+
+from trade_planner import _attempt_candidate, _settings
+from swings import enrich_swings
+from bias import combine_hierarchical_bias
+from fvg_state import build_fvg_objects, materialize_fvg_state_as_of
+from tests.fixtures.live_first.generate import history, DAY, iso
+
+def test_reproduce_f002_primary_only_rejected():
+    state={"instrument":{"latest_price":20000},
+           "support_resistance":{"strongest_support":{"zone_lower":20000,"zone_upper":20000}},
+           "levels":{"nearest_important_swing_low":19980},
+           "draw_on_liquidity":{"primary":{"direction":"long","price":20060,"target_type":"pdh"}},
+           "scores":{"long":{"raw_score":80,"band":"high"}}}
+    candidate,reasons=_attempt_candidate(state,"long",_settings(load_strategy_config()))
+    assert candidate is None
+    assert "tp1_market_objective_unavailable_before_primary_dol" in reasons
+
+def test_pivot_confirmation_delay_from_candles():
+    highs=[101,102,105,103,102,101]
+    df=pd.DataFrame({"timestamp":pd.date_range(START,periods=len(highs),freq="min"),
+       "open":[100]*len(highs),"high":highs,"low":[99]*len(highs),"close":[100]*len(highs)})
+    cfg=load_strategy_config()
+    first=enrich_swings(df.iloc[:4],cfg)
+    full=enrich_swings(df,cfg)
+    assert not first["internal_swing_high_confirmed"].any()
+    assert full.index[full["internal_swing_high_confirmed"]].tolist()==[4]
+    assert full.loc[4,"internal_swing_high_price"]==105
+    assert full.loc[4,"internal_swing_high_pivot_time"]==df.loc[2,"timestamp"]
+
+def test_hierarchical_bias_manual_weight_oracle():
+    df=pd.DataFrame([{"bias_1h":"bearish","bias_30m":"bullish","bias_15m":"bullish",
+                      "bias_4h":"bullish","bias_1d":"bullish"},
+                     {"bias_1h":"bullish","bias_30m":"bearish","bias_15m":"neutral",
+                      "bias_4h":"bearish","bias_1d":"bearish"}])
+    result=combine_hierarchical_bias(df,config=load_strategy_config())
+    assert result["intraday_bias"].tolist()==["neutral","bullish"]
+    assert result["intraday_bias_score"].tolist()==[0,1]
+    assert result["macro_bias"].tolist()==["bullish","bearish"]
+    assert result["macro_intraday_conflict"].tolist()==[False,True]
+
+def test_s004_fvg_asof_raw_future_fields_exposure():
+    rows=feature_rows(1,True)
+    objects=build_fvg_objects(rows,load_strategy_config(),timeframe="1m")
+    cutoff=rows.loc[27,"timestamp"]+pd.Timedelta(minutes=1)
+    view=materialize_fvg_state_as_of(objects,as_of=cutoff)
+    target=view[(view["direction"]=="bullish") & (view["creation_time"]==rows.loc[27,"timestamp"])].iloc[0]
+    assert target["state_as_of"]=="active"
+    assert target["mitigation_percentage_as_of"]==0
+    # Output exposes raw future timestamps even though the derived as-of state is correct.
+    assert pd.Timestamp(target["inverse_fvg_time"])>cutoff
+
+@pytest.mark.parametrize("case",["bullish_continuation","bearish_continuation","bullish_reversal","bearish_reversal"])
+def test_full_engine_future_suffix_invariance(case):
+    # Shared deterministic candles, not manual scenario dictionaries. Case names
+    # are generator labels, not expected production outcomes.
+    start=DAY-timedelta(days=2)+timedelta(hours=18)
+    rows=[x for x in history(case) if datetime.fromisoformat(x["open_utc"])>=start]
+    inst=rows[0]["instrument"]
+    gap=(iso(DAY-timedelta(days=1)+timedelta(hours=17)),
+         iso(DAY-timedelta(days=1)+timedelta(hours=18)))
+    cutoff=iso(DAY+timedelta(hours=9,minutes=31))
+    def build():
+        return ContinuousAnalysis(inst,load_strategy_config(),load_sessions_config(),
+           dataset_id="audit-full-engine-"+case,max_completed_age_seconds=90,
+           approved_gaps=[gap],analysis_origin="engine_reconstructed")
+    a=next(build().replay(rows,[cutoff]))
+    perturbed=[dict(x) for x in rows]
+    for c in perturbed:
+        if c["received_at_utc"]>cutoff:
+            c.update(open=20000,high=20100,low=19900,close=20000)
+    b=next(build().replay(perturbed,[cutoff]))
+    assert a==b
+    assert a["feed"]["freshness"]=="fresh", a["warnings"]
+    assert a["setup_state"]!="ENTRY VALID"  # first engine observation cannot satisfy all stages
+    print("audit full-engine first opening observation",case,a["setup_state"])
