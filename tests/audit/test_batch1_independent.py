@@ -264,3 +264,107 @@ def test_full_engine_future_suffix_invariance(case):
     assert a["feed"]["freshness"]=="fresh", a["warnings"]
     assert a["setup_state"]!="ENTRY VALID"  # first engine observation cannot satisfy all stages
     print("audit full-engine first opening observation",case,a["setup_state"])
+
+
+from src.live_projectx import ConnectionManager
+from live_setup_state import _invalidated
+from time import perf_counter
+
+def test_reproduce_f001_connection_manager_stops_retrying():
+    s=provider_store()
+    end=START+timedelta(minutes=3)
+    s.reconcile([raw(0),raw(2)],start=START,end=end,received=end)
+    class Rest:
+        def authenticate(self): return "synthetic-token"
+        def retrieve_bars(self,**kwargs): return [raw(1)]
+    class Hub:
+        closed=False
+        def close(self): self.closed=True
+    manager=ConnectionManager(Rest(),clock=lambda:end+timedelta(seconds=1),monotonic=lambda:100.0)
+    hub=Hub()
+    manager.store=s
+    manager.hub=hub
+    manager.session_token="synthetic-token"
+    manager.next_discover=float("inf")
+    manager.next_reconcile=0
+    manager.connection="connected"
+    manager.step()
+    assert s.correction and hub.closed
+    assert manager.connection=="disconnected"
+    assert manager.retry_at==float("inf")
+    assert manager.reason=="completed_prefix_changed"
+    manager.step()
+    assert manager.retry_at==float("inf")
+
+def test_reproduce_f001_runtime_changed_prefix_blocks_replacement():
+    a=bar(0,20000,20001,19999,20000)
+    c=bar(2,20000,20001,19999,20000)
+    runtime=Orchestrator("synthetic",approved_gaps=[(a["close_utc"],c["open_utc"])])
+    def view(rows,cutoff):
+        return dict(instrument=INSTRUMENT,generation=1,as_of_utc=cutoff,
+            completed=rows,provisional=None,feed=dict(freshness="fresh",connection="connected",
+            max_completed_age_seconds=90))
+    runtime.consume(view([a,c],c["close_utc"]))
+    assert len(runtime.prefix)==2
+    old=runtime.engine
+    before=old.history
+    cutoff=START+timedelta(minutes=3,seconds=1)
+    b=bar(1,20000,20001,19999,20000,receipt=cutoff)
+    runtime.consume(view([a,b,c],cutoff.isoformat()))
+    assert runtime.failed and runtime.last_error=="prefix_changed_restart_required"
+    assert runtime.engine is old and old.history==before
+    assert runtime.publication.get()["bundle"] is None
+
+def test_reproduce_f008_advertised_invalidation_not_bound():
+    # Explicit state-machine boundary probe; not an assertion about all live
+    # upstream flags or an approved rule that every DOL flip invalidates.
+    candidate={"stop_loss":{"price":19980},"invalidation_criteria":[
+        {"criterion":"trigger_retest_fails"},{"criterion":"directional_thesis_flips"}]}
+    legacy={"instrument":{"latest_price":20000},"structure":{
+        "bullish_structure_reclaim_event":True,"bullish_failed_retest":True},
+        "draw_on_liquidity":{"direction":"bearish"}}
+    assert not _invalidated({"direction":"long"},candidate,legacy)
+
+@pytest.mark.parametrize("case",["bullish_continuation","bearish_continuation","bullish_reversal","bearish_reversal"])
+def test_full_engine_sequential_opening_diagnostic(case):
+    # This is an exploratory safety and visibility diagnostic, not golden
+    # profitable setup labeling; record actual states instead of forcing entry.
+    start=DAY-timedelta(days=2)+timedelta(hours=18)
+    rows=[x for x in history(case) if datetime.fromisoformat(x["open_utc"])>=start]
+    gap=(iso(DAY-timedelta(days=1)+timedelta(hours=17)),
+         iso(DAY-timedelta(days=1)+timedelta(hours=18)))
+    engine=ContinuousAnalysis(rows[0]["instrument"],load_strategy_config(),load_sessions_config(),
+        dataset_id="audit-sequential-"+case,max_completed_age_seconds=90,
+        approved_gaps=[gap],analysis_origin="engine_reconstructed")
+    cuts=[iso(DAY+timedelta(hours=9,minutes=m)) for m in (28,30,31,32,33,34,35,36,37)]
+    t=perf_counter()
+    states=[]
+    for i,s in enumerate(engine.replay(rows,cuts)):
+        assert s["feed"]["freshness"]=="fresh", s["warnings"]
+        if i==0:
+            assert s["levels"]
+            assert s["preferred_scenario"] is None and s["alternative_scenario"] is None
+            # F-009 reproduction: premarket levels but no conditional hypotheses.
+        if s["setup_state"]=="ENTRY VALID":
+            entries=[x for x in (s["preferred_scenario"],s["alternative_scenario"])
+                     if x and x["state"]=="ENTRY VALID"]
+            assert entries and all(all(c["status"]=="completed" for c in x["confirmations"]) for x in entries)
+        states.append((cuts[i],s["setup_state"],
+                       s["preferred_scenario"]["state"] if s["preferred_scenario"] else None,
+                       s["alternative_scenario"]["state"] if s["alternative_scenario"] else None))
+    print("AUDIT_SEQUENTIAL",case,states,"elapsed_s",round(perf_counter()-t,3))
+
+def test_synthetic_12k_prefix_latency_diagnostic():
+    rows=history("bullish_continuation")
+    cutoff=iso(DAY+timedelta(hours=9,minutes=28))
+    rows=[c for c in rows if c["received_at_utc"]<=cutoff][-12286:]
+    gaps=[(a["close_utc"],b["open_utc"]) for a,b in zip(rows,rows[1:])
+          if a["close_utc"]!=b["open_utc"]]
+    e=ContinuousAnalysis(rows[0]["instrument"],load_strategy_config(),load_sessions_config(),
+        dataset_id="audit-synthetic-latency",max_completed_age_seconds=90,
+        approved_gaps=gaps,analysis_origin="engine_reconstructed")
+    t=perf_counter()
+    s=e.update(rows,as_of_utc=cutoff)
+    print("AUDIT_LATENCY",len(rows),"engine_only_seconds",round(perf_counter()-t,3),
+          "state",s["setup_state"],"freshness",s["feed"]["freshness"])
+    assert s["feed"]["freshness"]=="fresh",s["warnings"]

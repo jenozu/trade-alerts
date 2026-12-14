@@ -35,4 +35,4 @@ jobs:
         run: |
           mkdir -p tests/audit
           cp ../audit/tests/audit/test_batch1_independent.py tests/audit/
-          python -m pytest -vv tests/audit/test_batch1_independent.py
+          python -m pytest -vv -s tests/audit/test_batch1_independent.py
