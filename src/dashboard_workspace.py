@@ -59,6 +59,8 @@ class Workspace:
         self.replay_lock = Lock()
         self.replay = None
         try:
+            if self.store._one("SELECT name FROM sqlite_master WHERE type='table' AND name='isolated_practice_v1'"):
+                raise ValueError("Dedicated practice database cannot be opened by normal workspace")
             self.journal = TradingJournal(self.store)
             self.analytics = PerformanceAnalytics(self.journal)
             from src.trading_coach import TradingCoach
