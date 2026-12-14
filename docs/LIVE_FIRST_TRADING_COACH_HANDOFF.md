@@ -114,3 +114,66 @@ provenance against the attempt's high-water mark and candle event reference,
 rejecting manually injected replay ledger fills. This verifies source
 association, not exchange execution or tick fidelity. Contextual AI catalog
 includes replay decision and hindsight sections with distinct phases.
+
+## Verified continuation results — 2026-12-14
+
+Code/test/workflow checkpoint `3c0eb43c51e6cb533964e7ae40a5082c024fd6fc`, base main
+`8f9b2210eae8425be099f7934ee8c035093a2cf7`. PR #33 remains draft.
+[CI 49374078552](https://github.com/jenozu/trade-alerts/actions/runs/49374078552):
+both regression and Windows jobs concluded **success**.
+
+| Stage | Passed | Skipped | Failed |
+|---|---:|---:|---:|
+| Focused coach (Linux) | 21 | 0 | 0 |
+| Storage, journal, analytics, contracts (Linux) | 107 | 0 | 0 |
+| Full standalone regression | 995 | 2 | 0 |
+| Combined focused coach/replay/analytics/journal/storage/contracts | 154 | 0 | 0 |
+| Full combined regression | 1021 | 1 | 0 |
+| Windows standalone compatibility | 71 | 0 | 0 |
+| Windows combined compatibility | 97 | 0 | 0 |
+
+Synthetic coach demonstration passed. The full suites reported 968 warnings;
+the combined suite retains the optional runtime skip; the standalone suite
+also skips the optional replay adapter module when replay is not installed.
+These are test results, not trading outcomes. The initial failing fixture
+assertion is preserved in history; no existing test was disabled.
+Earlier continuation checkpoint af62d0060db1f0111cda4a3d877ae098f3f187c6
+passed CI 49373782409: focused 21, dependency compatibility 107, standalone
+995/2 skipped, combined focused 150, combined full 1017/1 skipped,
+Windows standalone 71 and combined 93. Final checkpoint adds two coach
+replay tests and two pinned cross-integration tests.
+
+The tested checkpoint includes exact PR32 source and tests via CI-only
+checkout and the additional exact cross-integration test from 78a1ad63.
+No production data or provider credentials. This documentation-only follow-up
+does not change runtime, test or workflow blobs. CI may run again for docs.
+
+### Windows local combined validation (optional replay, no merge)
+In a disposable clone/worktree of PR33, Python 3.12:
+```powershell
+git fetch origin
+git switch feat/live-first-trading-coach
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt playwright
+.\.venv\Scripts\python.exe -m pytest -q tests/test_trading_coach.py
+git fetch origin 6b313660862ed99d1d276ccbcb70cb23a11ddc25
+git checkout 6b313660862ed99d1d276ccbcb70cb23a11ddc25 -- src/blind_practice.py src/market_replay.py tests/test_market_replay.py examples/live_first_market_replay.py
+git fetch origin 78a1ad63a0a6de3715b66e1d2fcd7e1d3280e2e3
+git checkout 78a1ad63a0a6de3715b66e1d2fcd7e1d3280e2e3 -- tests/test_replay_analytics_combined.py
+.\.venv\Scripts\python.exe -m pytest -q tests/test_trading_coach.py tests/test_coach_replay.py tests/test_market_replay.py tests/test_replay_analytics_combined.py tests/test_performance_analytics.py tests/test_trading_journal.py tests/test_session_storage.py tests/test_live_contracts.py
+.\.venv\Scripts\python.exe -m pytest -q
+```
+Do not commit overlay files or use a working tree with unrelated changes.
+Once PR32 is merged by the owner, use the integrated files normally and
+revisit the pinned overlay and private checkpoint seam.
+
+### Remaining boundaries
+The provider interface validates outputs against a trusted engine-generated
+review/catalog; an arbitrary in-process Python callback is not a security
+sandbox. Integration must pass only trusted generated reports and invoke
+only approved providers outside live analysis. No free-form provider prose.
+Current practice reviews are explicitly post-practice; do not expose
+unrestricted journal or saved review endpoints to blind/guided playback.
+Missing strategy rules, explicit scenario selection, real execution data,
+and provider retention approval remain outside this assignment. No live
+latency, real-world performance or user-machine smoke test claimed.
