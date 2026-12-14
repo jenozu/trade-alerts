@@ -1,0 +1,76 @@
+"""Browser check against the actual local FastAPI/React synthetic application."""
+import sys
+from pathlib import Path
+from playwright.sync_api import sync_playwright, expect
+
+URL="http://127.0.0.1:8765"
+OUT=Path("dashboard-feature-screenshots")
+OUT.mkdir(exist_ok=True)
+
+with sync_playwright() as p:
+    browser=p.chromium.launch()
+    page=browser.new_page(viewport={"width":1440,"height":1100})
+    page.goto(URL)
+    expect(page.get_by_role("heading",name="Live Trading",exact=True)).to_be_visible()
+    def go(name):
+        page.get_by_role("button",name=name,exact=True).click()
+        expect(page.get_by_role("heading",name=name,exact=True)).to_be_visible()
+    def snap(name):
+        page.screenshot(path=str(OUT/(name+".png")),full_page=True)
+    if "--restart" not in sys.argv:
+        page.locator(".provenance").wait_for(timeout=240000)
+        snap("01-live-trading")
+    go("Trading Journal")
+    expect(page.get_by_text("SYNTHETIC DEMONSTRATION",exact=False)).to_be_visible()
+    expect(page.get_by_label("Category",exact=True)).to_have_value("replay")
+    page.get_by_role("button",name="Load journal",exact=True).click()
+    expect(page.get_by_role("button",name="dashboard-demo-trade",exact=True)).to_be_visible()
+    expect(page.get_by_text("1 records",exact=True)).to_be_visible()
+    if "--restart" in sys.argv:
+        snap("09-restart-journal")
+        browser.close()
+        sys.exit(0)
+    snap("02-journal")
+    page.get_by_role("button",name="dashboard-demo-trade",exact=True).click()
+    expect(page.get_by_role("heading",name="Trade Detail · dashboard-demo-trade")).to_be_visible()
+    expect(page.get_by_role("heading",name="Immutable revision history")).to_be_visible()
+    snap("03-trade-detail")
+    page.get_by_label("Category",exact=True).select_option("actual")
+    page.get_by_role("button",name="Load journal",exact=True).click()
+    expect(page.get_by_text("No journal records for this category and cutoff.")).to_be_visible()
+    go("Session Review")
+    page.get_by_role("button",name="Load sessions").click()
+    expect(page.get_by_label("Recorded session")).to_have_value("synthetic:example")
+    page.get_by_role("button",name="Inspect session").click()
+    expect(page.get_by_role("heading",name="Published snapshot timeline and revisions")).to_be_visible()
+    expect(page.get_by_role("img",name="Interactive MNQ candlestick chart")).to_be_visible()
+    snap("04-session-review")
+    go("Market Replay")
+    page.get_by_role("button",name="Load sessions").click()
+    expect(page.get_by_label("Recorded session")).to_have_value("synthetic:example")
+    page.get_by_role("button",name="Start guided replay").click()
+    expect(page.get_by_role("heading",name="Guided playback cursor")).to_be_visible()
+    prior=page.get_by_label("Seek UTC").input_value()
+    page.get_by_role("button",name="Step candle").click()
+    expect(page.get_by_label("Seek UTC")).not_to_have_value(prior)
+    expect(page.get_by_text("Blind Practice and execution controls are unavailable",exact=False)).to_be_visible()
+    snap("05-guided-replay")
+    assert page.request.post(URL+"/api/workspace/guided",data={"action":"start","session_id":"synthetic:example","mode":"blind"}).status==422
+    assert page.request.post(URL+"/api/workspace/blind",data={}).status==404
+    go("Performance Analytics")
+    page.get_by_role("button",name="Generate report").click()
+    expect(page.get_by_role("heading",name="Financial performance · replay")).to_be_visible()
+    expect(page.get_by_role("img",name="Backend realized equity curve")).to_be_visible()
+    snap("06-analytics")
+    go("Trading Coach")
+    page.get_by_role("button",name="Load trades").click()
+    page.get_by_label("Coach trade").select_option("dashboard-demo-trade")
+    page.get_by_role("button",name="Review trade").click()
+    expect(page.get_by_role("heading",name="Decision Time",exact=True)).to_be_visible()
+    snap("07-coach")
+    go("Settings")
+    expect(page.get_by_role("heading",name="Local configuration")).to_be_visible()
+    snap("08-settings")
+    go("Live Trading")
+    expect(page.locator(".banner")).to_contain_text("Backend engine output")
+    browser.close()
