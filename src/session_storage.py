@@ -71,6 +71,7 @@ class SessionStorage:
                                        isolation_level=None, check_same_thread=False)
             self._db.row_factory = sqlite3.Row
             self._db.execute("PRAGMA foreign_keys=ON")
+            self._db.execute("PRAGMA recursive_triggers=ON")
             self._db.execute("PRAGMA journal_mode=WAL")
             self._db.execute("PRAGMA synchronous=FULL")
             self._db.execute("PRAGMA busy_timeout=5000")
@@ -162,6 +163,11 @@ class SessionStorage:
     def _ensure_session(self, sid, inst, date, at, origin=None, dataset=None):
         inst = self._allowed(inst)
         check(isinstance(sid,str) and bool(sid.strip()), "session ID required")
+        check((origin is None and dataset is None) or
+              (origin in ("manual_example","engine_recorded","engine_reconstructed") and
+               isinstance(dataset,str) and bool(dataset.strip())), "invalid session analysis provenance")
+        check(origin != "manual_example" or source_namespace(inst)=="synthetic",
+              "manual examples require synthetic source")
         from datetime import date as date_type
         check(date_type.fromisoformat(date).isoformat() == date, "invalid trading date")
         row = self._one("SELECT * FROM sessions WHERE session_id=?", (sid,))
@@ -180,6 +186,9 @@ class SessionStorage:
                       *, analysis_origin=None, dataset_id=None):
         """Explicit session boundary for event-first producers; snapshots can also open sessions."""
         with self._transaction():
+            existing = self._one("SELECT opened_at FROM sessions WHERE session_id=?", (session_id,))
+            check(existing is None or existing["opened_at"] == stamp(available_at_utc),
+                  "conflicting explicit session boundary")
             self._ensure_session(session_id,instrument,trading_date,available_at_utc,
                                  analysis_origin,dataset_id)
 
@@ -209,11 +218,14 @@ class SessionStorage:
     def _make_event(self, sid, inst, kind, at, details, *, event_id=None,
                     occurred=None, snapshot_id=None, related=None, origin=None):
         last = self._last_event(sid)
+        default_origin = ("synthetic" if source_namespace(inst)=="synthetic" else
+                          "reconstructed" if self._session(sid)["analysis_origin"]=="engine_reconstructed"
+                          else "recorded")
         return dict(contract_type=CONTRACT_TYPE,schema_version=SCHEMA_VERSION,
                     event_id=event_id or "event:"+uuid4().hex,session_id=sid,
                     sequence=1 if last is None else last["sequence"]+1,kind=kind,
                     occurred_at_utc=occurred or at,available_at_utc=at,instrument=inst,
-                    origin=origin or ("synthetic" if source_namespace(inst)=="synthetic" else "recorded"),
+                    origin=origin or default_origin,
                     snapshot_id=snapshot_id,related_event_id=related,trade_id=None,details=details)
 
     def _append_event(self, event, *, publishing=None):
@@ -228,6 +240,11 @@ class SessionStorage:
             check(decode(existing) == e and existing["digest"] == h, "conflicting event ID")
             return e["event_id"]
         at, kind, detail = stamp(e["available_at_utc"]),e["kind"],e["details"]
+        if (source_namespace(inst)!="synthetic" and
+                session["analysis_origin"] in ("engine_recorded","engine_reconstructed") and
+                kind in ("candle","snapshot","revision","feed","observation","restart","rollover")):
+            expected = "recorded" if session["analysis_origin"]=="engine_recorded" else "reconstructed"
+            check(e["origin"]==expected, "recorded/reconstructed event origin mismatch")
         check(at >= session["opened_at"], "event before session recording boundary")
         gap = self._one("SELECT max(detected) AS detected FROM gaps WHERE session_id=?", (sid,))
         check(gap["detected"] is None or at >= gap["detected"],
@@ -247,7 +264,10 @@ class SessionStorage:
                           kind == related["kind"], "actual/practice reference mismatch")
         if e["snapshot_id"] is not None and kind not in ("snapshot","revision"):
             ref_at = e["occurred_at_utc"] if kind in ("manual_fill","practice_trade") else at
-            self._snapshot_ref(sid,e["snapshot_id"],ref_at)
+            plan = self._snapshot_ref(sid,e["snapshot_id"],ref_at)
+            if kind=="manual_fill":
+                check(plan["provenance"]["analysis_origin"]=="engine_recorded",
+                      "actual decision-time plan cannot be reconstructed")
         if kind in ("snapshot","revision"):
             check(publishing is not None and e["snapshot_id"] == publishing["snapshot_id"],
                   "publish snapshots and events atomically")
@@ -266,7 +286,10 @@ class SessionStorage:
                 self._related(sid,ref,at)
         if kind in ("manual_fill","practice_trade"):
             if detail.get("plan_snapshot_id"):
-                self._snapshot_ref(sid,detail["plan_snapshot_id"],e["occurred_at_utc"])
+                plan = self._snapshot_ref(sid,detail["plan_snapshot_id"],e["occurred_at_utc"])
+                if kind=="manual_fill":
+                    check(plan["provenance"]["analysis_origin"]=="engine_recorded",
+                          "actual decision-time plan cannot be reconstructed")
             other = "practice_trade" if kind=="manual_fill" else "manual_fill"
             check(not self._one("SELECT 1 FROM events WHERE session_id=? AND trade_id=? AND kind=?",
                                 (sid,e["trade_id"],other)), "trade ID crosses actual/practice streams")
@@ -347,11 +370,21 @@ class SessionStorage:
 
     def _append_snapshot(self, s, event=None):
         sid, ref = s["session_id"],s["snapshot_id"]
+        if event is not None:
+            event = validate_record_event(event,s["instrument"])
+            check(event["session_id"]==sid and event["snapshot_id"]==ref and
+                  event["kind"]==("revision" if s["revision"] else "snapshot") and
+                  event["details"]["snapshot_digest"]==digest(s) and
+                  stamp(event["available_at_utc"])>=stamp(s["analysis_at_utc"]),
+                  "snapshot event mismatch")
         old = self._one("SELECT * FROM snapshots WHERE snapshot_id=?", (ref,))
         if old:
             check(decode(old) == s and old["digest"] == digest(s), "conflicting snapshot ID")
             if event is not None:
-                self._append_event(event,publishing=s)
+                published = self._one("SELECT * FROM events WHERE snapshot_id=? AND kind IN ('snapshot','revision')",
+                                      (ref,))
+                check(published is not None and decode(published)==event,
+                      "conflicting snapshot publication event")
             return ref
         prev = self._last_snapshot(sid)
         if prev:
@@ -445,11 +478,13 @@ class SessionStorage:
             session = self._session(session_id)
             ref = "gap:"+digest([session_id,start,detected,reason])
             existing = self._one("SELECT * FROM events WHERE event_id=?", (ref,))
-            if existing:
-                decode(existing)
-                return ref
             message = canonical_bytes(dict(type="recording_gap",start_utc=start,
                                       detected_utc=detected,reason=reason)).decode()
+            if existing:
+                old = decode(existing)
+                check(old["session_id"]==session_id and old["kind"]=="feed" and
+                      old["details"]=={"message":message}, "conflicting gap event ID")
+                return ref
             e = self._make_event(session_id,json.loads(session["instrument"]),"feed",detected,
                                  {"message":message},event_id=ref,occurred=start)
             return self._append_event(e)

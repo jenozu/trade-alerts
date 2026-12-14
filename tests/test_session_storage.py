@@ -102,6 +102,8 @@ def test_digest_and_sql_immutability(tmp_path):
         store.append_snapshot(s)
         with pytest.raises(sqlite3.IntegrityError,match="immutable"):
             store._db.execute("UPDATE snapshots SET digest='broken'")
+        with pytest.raises(sqlite3.IntegrityError,match="immutable"):
+            store._db.execute("INSERT OR REPLACE INTO snapshots SELECT * FROM snapshots")
         # Simulate an external/offline tamperer, not a supported API.
         store._db.execute("DROP TRIGGER immutable_snapshots_update")
         store._db.execute("UPDATE snapshots SET digest='broken'")
@@ -306,3 +308,33 @@ def test_all_six_timeframes_and_analysis_lifecycle_preserved(tmp_path):
             assert store.snapshots_at(sid,s["analysis_at_utc"])==states[:k+1]
         assert set(states[-1]["timeframes"])=={"1m","5m","15m","30m","1h","4h"}
         assert store.verify(sid)=={"events":len(states),"snapshots":len(states)}
+
+def test_snapshot_retry_cannot_append_unrelated_event(tmp_path):
+    s=ready(); sid=s["session_id"]
+    with SessionStorage(tmp_path) as store:
+        store.append_snapshot(s)
+        e=event(sid,s["instrument"],2,"feed",{"message":"not a snapshot"})
+        with pytest.raises(RecordingError,match="snapshot event mismatch"):
+            store.append_snapshot(s,e)
+        assert store.verify(sid)=={"events":1,"snapshots":1}
+
+def test_reconstructed_plan_is_not_actual_decision_evidence(tmp_path):
+    s=ready()
+    i={**instrument(),"contract_id":"CON.F.US.MNQ.TEST","data_source":"projectx_history",
+       "metadata_verified":True}
+    s["instrument"]=i
+    s["last_completed_candle"]["instrument"]=i
+    s["provenance"]["analysis_origin"]="engine_reconstructed"
+    sid=s["session_id"]
+    with SessionStorage(tmp_path,retention_approval="SYNTHETIC TEST ONLY") as store:
+        store.append_snapshot(s)
+        assert store.events_at(sid,T)[0]["origin"]=="reconstructed"
+        with pytest.raises(RecordingError,match="cannot be reconstructed"):
+            store.append_event(event(sid,i,2,"manual_fill",fill(),ref=s["snapshot_id"],
+                                     trade="actual",origin="manual_actual",at=later(1)))
+        with pytest.raises(RecordingError,match="origin mismatch"):
+            store.append_event(event(sid,i,2,"feed",{"message":"incorrect source"},
+                                     origin="recorded",at=later(1)))
+        store.append_event(event(sid,i,2,"practice_trade",fill(),ref=s["snapshot_id"],
+                                 trade="practice",origin="practice",at=later(1)))
+        assert store.trades_at(sid,later(1),practice=False)==[]

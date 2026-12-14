@@ -26,7 +26,7 @@ SQLite WAL, FULL synchronous, foreign keys, one process writer lock (Windows
 msvcrt/POSIX flock), transactional writes and schema user_version=1. Immutable
 canonical versioned JSON payloads live inside SQLite, hashed with shared digest;
 events and snapshot publication are one transaction. SQL triggers prevent
-ordinary UPDATE/DELETE of the ledger. SHA-256 detects corruption, not a hostile
+ordinary UPDATE/DELETE of the ledger, including REPLACE on the recorder connection. SHA-256 detects corruption, not a hostile
 actor capable of changing both bytes and hashes. Session metadata is immutable,
 with explicit end and rollover records. A revision must extend the latest
 snapshot at the same cutoff; candle revisions link the latest same-timeframe
@@ -50,7 +50,8 @@ rather than backdating to source receipt; earlier direct capture uses actual
 availability. Same timestamp can be stepped by event sequence. Later corrections
 never replace previous bytes. Snapshot provenance distinguishes manual examples,
 recorded and reconstructed; a session cannot change dataset/origin. Keep
-reconstructed data in separate sessions. No fabricated candles or inferred fills.
+reconstructed data in separate sessions; non-synthetic analysis event origins must
+match the session's recorded/reconstructed provenance. No fabricated candles or inferred fills.
 
 ## Windows local usage (synthetic only)
 
@@ -104,7 +105,7 @@ exercises the gate and actual/practice separation only. No provider access.
   until reveal; it is not built here.
 - Journal uses explicit manual_fill vs practice_trade; trade ID and optional
   fill ID retained and checked in session; plan references must exist by execution
-  time. trades_at(practice=True/False) deliberately separates. Journal notes
+  time. Actual fills cannot link reconstructed snapshots as decision-time plans. trades_at(practice=True/False) deliberately separates. Journal notes
   may reference events/trades. CSV reconciliation, account import and global
   fill identity across separate sessions are future work.
 - Coach uses snapshots_at and events_at at decision-time cutoffs, evidence IDs
