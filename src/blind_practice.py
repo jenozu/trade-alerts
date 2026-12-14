@@ -431,10 +431,20 @@ class BlindPractice:
         s = self._state
         def move():
             high = tuple(s["highwater"])
+            if new > high and s["mode"] == "review":
+                # Reviewing a later cursor exposes market information even without
+                # the explicit full-session reveal button. Never resume this attempt.
+                s["hindsight"] = True
             if new > high and s["mode"] != "review" and not s["hindsight"]:
                 for e in self._replay._after(high,new):
                     if s["blocked"]:
                         break
+                    if s["orders"] or self._position():
+                        gaps = self.storage.gaps_at(s["session"],e["available_at_utc"],
+                                                    through_sequence=e["sequence"])
+                        if any(g["detected"] >= high[0] for g in gaps):
+                            self._block(e,"recorder recovery gap before execution")
+                            break
                     if e["kind"] in ("feed","restart","rollover") and (s["orders"] or self._position()):
                         self._block(e,"feed interruption or contract boundary")
                     elif e["kind"] == "candle":
@@ -448,6 +458,7 @@ class BlindPractice:
                 s["revealed"] = False
             s["cursor"] = list(new)
         self._atomic("cursor",move)
+        self._replay._future_seen = s["hindsight"]
 
     def _feedback(self):
         s = self._state
