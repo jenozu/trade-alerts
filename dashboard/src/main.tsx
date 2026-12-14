@@ -53,6 +53,7 @@ function App(){
  const modules=integrated?runtimeModules:fixtureModules;
  const [runtimeMode,setRuntimeMode]=useState('synthetic');
  const [manifest,setManifest]=useState<{id:string;label:string}[]>([]),[fixture,setFixture]=useState('bullish_continuation'),[bundle,setBundle]=useState<Bundle|null>(null),[error,setError]=useState(''),[tf,setTf]=useState<TF>('1m'),[module,setModule]=useState(modules[0]),[education,setEducation]=useState(false),[visibility,setVisibility]=useState<Layer[]>([...categories]),[exportMessage,setExportMessage]=useState('');
+ useEffect(()=>{if(!integrated)return;let active=true;fetch('/api/workspace/preferences',{cache:'no-store'}).then(r=>r.ok?r.json():null).then(r=>{if(active&&r?.data){if(frames.includes(r.data.default_timeframe))setTf(r.data.default_timeframe);setEducation(r.data.educational_mode===true)}}).catch(()=>{});return()=>{active=false}},[integrated]);
  useEffect(()=>{if(integrated)return;fetch('/fixtures/manifest.json').then(r=>{if(!r.ok)throw Error('Fixture manifest missing');return r.json()}).then(setManifest).catch(e=>setError(String(e)))},[]);
  useEffect(()=>{if(integrated)return;let alive=true;setBundle(null);setError('');setExportMessage('');fetch('/fixtures/'+fixture+'.json').then(r=>{if(!r.ok)throw Error('Fixture missing');return r.json()}).then(b=>readBundle(b)).then(b=>{if(alive)setBundle(b)}).catch(e=>{if(alive)setError(String(e))});return()=>{alive=false}},[fixture]);
  useEffect(()=>{if(!integrated)return;let alive=true;let timer:number|undefined;let controller:AbortController|undefined;
