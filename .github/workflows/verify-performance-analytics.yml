@@ -1,0 +1,46 @@
+name: Verify Live First performance analytics
+on:
+  pull_request:
+    paths:
+      - 'src/performance_analytics.py'
+      - 'tests/test_performance_analytics.py'
+      - 'examples/live_first_performance_analytics.py'
+      - '.github/workflows/verify-performance-analytics.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    env:
+      GIT_AUTHOR_NAME: CI Fixture
+      GIT_AUTHOR_EMAIL: ci-fixture@example.invalid
+      GIT_COMMITTER_NAME: CI Fixture
+      GIT_COMMITTER_EMAIL: ci-fixture@example.invalid
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt playwright
+      - name: Focused analytics
+        run: python -m pytest -q tests/test_performance_analytics.py
+      - name: Journal and storage compatibility
+        run: python -m pytest -q tests/test_performance_analytics.py tests/test_trading_journal.py tests/test_session_storage.py tests/test_live_contracts.py
+      - name: Synthetic example
+        run: python -m examples.live_first_performance_analytics
+      - name: Full repository regression
+        if: always()
+        run: python -m pytest -q
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt
+      - run: python -m pytest -q tests/test_performance_analytics.py tests/test_trading_journal.py tests/test_session_storage.py
+      - run: python -m examples.live_first_performance_analytics
