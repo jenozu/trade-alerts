@@ -1,2 +1,21 @@
-# Requirements traceability
-Baseline: trade-brain Live First v1.3 master, coach specification, decisions; trade-alerts shared contracts. All requirement verification pending. Status vocabulary: static verified, executed verified, failed, partial, unverified, externally blocked. No percentage until denominator enumerated.
+# Requirements traceability — preliminary Batch 1 slice
+Not comprehensive denominator; no overall percentage.
+| ID | Requirement / source | Evidence | Status |
+|---|---|---|---|
+|SNR-1|Master §4 signed close14 / Wilder ATR14|signed_snr.py:29–40,75–109|Static supported, external parity missing|
+|SNR-2|Strict ±1.25, null unavailable|live_contracts.py:191–229; signed_snr.py:75–89|Static supported|
+|SNR-3|Separate provisional and completed, six TF alignment|signed_snr.py:116–179|Static supported at indicator boundary|
+|SNR-4|Actual production aggregation and matching TradingView reference|fixture generator explicitly not production parity|Unverified|
+|CON-1|Exact MNQ, causal receipt, normalized candles|live_contracts.py:148–188|Partial static|
+|CON-2|Stale/unfinished evidence cannot authorize entries|live_contracts.py:371–431; live_first_analysis.py:219–229,305–314|Partial static, deeper adversarial tests pending|
+|CON-3|Directional stop, worst edge risk, 0–4 targets|live_contracts.py:294–317|Static supported at contract boundary|
+|STR-1|HTF distinct from LTF, no SNR-only entry|live_first_analysis.py:330–338,525–531|Static supported at adapter boundary|
+|STR-2|Liquidity/sweep/displacement/MSS/retest|live_setup_state.py:171–184|Partial; S-001, original flags pending|
+|STR-3|Break/accept/retest/micro BOS|live_setup_state.py:185–197|Partial; S-001|
+|STR-4|Entry only after completed confirmations|live_first_analysis.py:525–531|Partial; evidence semantics pending|
+|STR-5|Structural invalidation|live_setup_state.py:141–152; adapter 463–479|Partial; S-002|
+|STR-6|Structural targets and risk warning, no mandatory target count|trade_planner.py:439–504; adapter 516–550|Failed spec match F-002; no fixed distance targets observed|
+|STR-7|Causal historical feature outputs|live_first_analysis.py:205–208,288–299,577–584|Partial; underlying features unverified|
+|DATA-1|Recover missing completed bars|live_first_analysis.py:205–208,224–225,314–318|Failed at engine instance F-001|
+|PROV-1|Versioned precise strategy provenance|live_first_analysis.py:260–261|Partial F-003|
+|TEST-1|Independent execution on exact revision|audit workflow committed, results pending|Unverified|
