@@ -189,7 +189,7 @@ def test_short_manual_exit_and_stop_adjustment(recorded):
     p.create_trade(direction="short",entry=20004,stop=20020,size=2)
     p.submit(size=2)
     p.step_candle()
-    p.adjust_stop(20015,reasoning="manual stop")
+    p.adjust_stop(20016,reasoning="manual stop")
     p.submit(size=1,exit=True,reasoning="reduce")
     p.step_candle()
     p.submit(size=1,exit=True)
