@@ -1,0 +1,101 @@
+"""Synthetic evidence, never real user history."""
+import pytest
+from src.trading_coach import TradingCoach, presentation
+from src.session_storage import SessionStorage, stamp
+from src.trading_journal import TradingJournal
+from tests.test_trading_journal import create, add
+from tests.test_session_storage import ready, later, T
+
+CUTOFF="2099-01-01T00:00:00Z"
+
+@pytest.fixture
+def setup(tmp_path, monkeypatch):
+    clock=[stamp(later(-2))]
+    monkeypatch.setattr("src.trading_journal.now",lambda:clock[0])
+    monkeypatch.setattr("src.trading_coach.now",lambda:clock[0])
+    with SessionStorage(tmp_path) as storage:
+        j=TradingJournal(storage)
+        yield j,TradingCoach(j),clock
+
+def make(j,clock,q=1,exit=19995,category="actual",fees=0):
+    t=create(j,category=category,planned_at=later(-2),planned_entry=20000,
+             planned_stop=19990,planned_quantity=1,setup="continuation")
+    clock[0]=stamp(later(1))
+    f=add(j,t,"buy",q,20000,1,commission=0,fees=fees)
+    clock[0]=stamp(later(60))
+    add(j,t,"sell",q,exit,60,commission=0,fees=0)
+    return t,f
+
+@pytest.mark.parametrize("q,exit,status",[(1,19995,"CONSISTENT WITH PLAN"),
+                                          (2,20010,"CONFIRMED DEVIATION")])
+def test_outcome_not_discipline(setup,q,exit,status):
+    j,c,clock=setup
+    t,_=make(j,clock,q,exit)
+    r=c.trade_review(t,category="actual",cutoff_utc=later(60))
+    a=r["execution_review"]["assessments"]
+    assert a[0]["status"]==status
+    assert r["outcome"]["label"]=="hindsight"
+    assert r["decision_time"]["decisions"][0]["snapshot"] is None
+    assert not r["user_observations"]
+    assert a[2]["status"]=="INSUFFICIENT EVIDENCE"
+
+def test_future_notes_and_revision(setup):
+    j,c,clock=setup
+    t,_=make(j,clock,fees=None)
+    before=c.save_review(category="actual",scope="trade",subject=t,cutoff_utc=later(60))
+    assert before["body"]["outcome"]["metrics"]["net_realized_usd"] is None
+    clock[0]=stamp(later(61))
+    j.add_note(t,text="synthetic distraction",observations=["distraction_during_execution"])
+    assert c.trade_review(t,category="actual",cutoff_utc=later(60))==before["body"]
+    after=c.save_review(category="actual",scope="trade",subject=t,cutoff_utc=later(61),
+                        parent_id=before["review_id"])
+    assert len(after["body"]["user_observations"])==1
+    assert c.get_review(before["review_id"],category="actual")==before
+    assert len(c.history(category="actual",scope="trade",subject=t))==2
+    with pytest.raises(ValueError):
+        c.get_review(before["review_id"],category="replay")
+
+def test_snapshot_and_isolation(setup):
+    j,c,clock=setup
+    s=ready()
+    j.storage.append_snapshot(s)
+    t,f=make(j,clock,category="replay")
+    j.associate(t,decision_id=f,decision_at=T,session_id=s["session_id"],snapshot_id=s["snapshot_id"])
+    r=c.practice_review(t,cutoff_utc=later(60))["practice"]
+    assert any(d["snapshot"] and d["snapshot"]["snapshot_id"]==s["snapshot_id"]
+               for d in r["decision_time"]["decisions"])
+    assert all(d["user_viewed"] is None for d in r["decision_time"]["decisions"])
+    assert r["execution_review"]["assessments"][2]["status"]=="POSSIBLE DEVIATION"
+    with pytest.raises(ValueError):
+        c.trade_review(t,category="actual",cutoff_utc=CUTOFF)
+
+@pytest.mark.parametrize("period,key",[("day","2026-12-10"),("week","2026-12-07"),("month","2026-12")])
+def test_period_and_goal(setup,period,key):
+    j,c,clock=setup
+    c.define_goal(category="actual",text="Synthetic size goal",rule_id="position_size")
+    t,_=make(j,clock)
+    r=c.period_review(category="actual",cutoff_utc=later(60),period=period,key=key)
+    assert r["coverage"]["entry_cohort"]==1
+    assert r["analytics"]["summary"]["trade_count"]==1
+    assert r["goals"][0]["sample_size"]==1
+    assert r["trends"]["note_coverage"]==0
+    assert r["trades"][0]["trade_id"]==t
+
+def test_adapter_fails_closed(setup):
+    j,c,clock=setup
+    t,_=make(j,clock,2)
+    r=c.trade_review(t,category="actual",cutoff_utc=later(60))
+    def fail(_):
+        raise RuntimeError("synthetic")
+    assert presentation(r,fail)["status"]=="deterministic"
+    assert presentation(r,fail,approved=True)["status"]=="adapter_failed"
+    assert presentation(r,lambda _:{"lesson_ids":["future"]},approved=True)["status"]=="adapter_failed"
+    assert presentation(r,lambda _:{"lesson_ids":[],"claim":"invented"},approved=True)["status"]=="adapter_failed"
+    assert presentation(r,lambda _:{"lesson_ids":[r["lessons"][0]["id"]]},approved=True)["status"]=="validated_selection"
+
+def test_missing_execution(setup):
+    j,c,clock=setup
+    t=create(j)
+    r=c.trade_review(t,category="actual",cutoff_utc=later(1))
+    assert r["execution_review"]["assessments"][0]["status"]=="NOT APPLICABLE"
+    assert r["decision_time"]["contemporaneous_plan"] is None
