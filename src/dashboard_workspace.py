@@ -14,7 +14,7 @@ from src.session_storage import SessionStorage, RecordingError, stamp, now
 from src.trading_journal import TradingJournal, OBSERVATIONS
 from src.journal_csv import preview_csv, import_csv
 from src.live_contracts import validate_instrument
-from src.performance_analytics import PerformanceAnalytics, summarize
+from src.performance_analytics import PerformanceAnalytics, summarize, trading_date
 from src.trading_coach import RULES
 from src.live_contracts import canonical_bytes,digest
 from src.market_replay import MarketReplay
@@ -71,6 +71,7 @@ class SessionPayload(BaseModel):
     through_sequence: Optional[int]
     gaps: list[dict]
     markers: list[ExecutionMarker]
+    associated_notes: list[dict]
     performance: Optional[dict]
     label: str
 
@@ -270,12 +271,25 @@ def status(request: Request):
 
 @router.get("/journal", response_model=JournalEnvelope)
 def journal(request: Request, category: Category, cutoff_utc: str,
-            offset: int = Query(0, ge=0, le=100000), limit: int = Query(25, ge=1, le=100)):
+            offset: int = Query(0, ge=0, le=100000), limit: int = Query(25, ge=1, le=100),
+            date_from:Optional[date]=None,date_to:Optional[date]=None,
+            direction:Optional[Literal["long","short"]]=None,setup:Optional[str]=Query(None,max_length=100)):
     w, at = workspace(request), cutoff(cutoff_utc)
+    if date_from and date_to and date_from>date_to: raise HTTPException(422,"Invalid date range")
     def run():
-        w.budget(category=category)
-        rows = w.journal.list(category=category, cutoff_utc=at)
-        return {"total": len(rows), "offset": offset, "items": rows[offset:offset+limit]}
+        with w.store._mutex:
+            w.budget(category=category)
+            rows = w.journal.list(category=category, cutoff_utc=at)
+            def matches(t):
+                when=t["metrics"]["entry_at"] or t["plan"]["planned_at"]
+                day=trading_date(when) if when else None
+                classification=next((n["setup"] for n in reversed(t["notes"]) if n.get("setup") is not None),t.get("setup"))
+                return ((not date_from or day is not None and day>=date_from.isoformat()) and
+                        (not date_to or day is not None and day<=date_to.isoformat()) and
+                        (not direction or t["direction"]==direction) and
+                        (not setup or classification==setup))
+            rows=[t for t in rows if matches(t)]
+            return {"total": len(rows), "offset": offset, "items": rows[offset:offset+limit]}
     return JournalEnvelope(category=category, cutoff_utc=at, data=w.call(run))
 
 
@@ -341,8 +355,11 @@ def session_projection(w,session_id,at,timeframe,category,through_sequence=None)
         snapshots=w.store.snapshots_at(session_id,at,through_sequence=through_sequence)
         visible={x["snapshot_id"] for x in snapshots}
         markers=[]
+        notes=[]
         for trade in w.journal.list(category=category,cutoff_utc=at):
             if trade["instrument"]["contract_id"]!=session["instrument"]["contract_id"]: continue
+            if any(link.get("session_id")==session_id and link.get("snapshot_id") in visible for link in trade["decisions"].values()):
+                notes.append({"trade_id":trade["trade_id"],"category":category,"notes":trade["notes"],"stops":trade["stops"]})
             for fill in trade["fills"]:
                 if stamp(fill["executed_at"])>at: continue
                 fid=fill["fill_id"]
@@ -367,7 +384,7 @@ def session_projection(w,session_id,at,timeframe,category,through_sequence=None)
         return SessionPayload(session=session,candles=bars[-240:],candle_count=len(bars),
             snapshot=snapshots[-1] if snapshots else None,timeline=timeline,event_count=len(events),
             through_sequence=through_sequence,gaps=w.store.gaps_at(session_id,at,through_sequence=through_sequence),
-            markers=markers[-500:],performance=perf,
+            markers=markers[-500:],associated_notes=notes[-100:],performance=perf,
             label="Historical inspection at selected knowledge cutoff; not independent practice. Markers require explicit fill-to-snapshot association; unlinked fills are omitted.")
 
 

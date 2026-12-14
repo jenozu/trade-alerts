@@ -29,6 +29,10 @@ class Command(BaseModel):
                     "plan","submit","cancel","stop","note","finish","review","save_review","history","hindsight","review_history","load_review"]
     attempt_id: Optional[str] = Field(default=None,max_length=100)
     session_id: Optional[str] = Field(default=None,max_length=200)
+    commission_per_contract: Optional[StrictStr] = Field(default=None,max_length=40)
+    fee_per_contract: Optional[StrictStr] = Field(default=None,max_length=40)
+    slippage_ticks: conint(strict=True,ge=0,le=100) = 1
+    max_fill_per_bar: Qty = 100
     cursor_utc: Optional[str] = Field(default=None,max_length=64)
     through_sequence: Optional[int] = Field(default=None,ge=0)
     timeframe: Optional[Frame] = None
@@ -61,6 +65,7 @@ class Response(BaseModel):
     history: Optional[list[dict]] = None
     hindsight: Optional[dict] = None
     review_history: Optional[list[dict]] = None
+    assumptions: Optional[dict] = None
 
 
 class IsolatedPractice:
@@ -123,7 +128,9 @@ class IsolatedPractice:
         exposure=("review" if state["hindsight"] or state["mode"]=="review" else
                   "repeated" if state["repeat_recording"] else "assisted" if state["assisted"] else "independent")
         # Only engine projection; no direct checkpoint or journal response.
-        return Response(attempt_id=p.attempt_id,exposure=exposure,view=v,review=review)
+        return Response(attempt_id=p.attempt_id,exposure=exposure,view=v,review=review,
+            assumptions={"slippage_ticks":state["slippage_ticks"],"max_fill_per_bar":state["cap"],
+                         "commission_per_contract":state["commission"],"fee_per_contract":state["fee"]})
 
     def command(self,c):
         with self.lock:
@@ -137,7 +144,8 @@ class IsolatedPractice:
                 if not c.confirm or not c.session_id:
                     raise ValueError("Confirm new attempt and select recording")
                 # Start at recorded opening only, not an arbitrary future cursor.
-                self.activate(BlindPractice(self.store,c.session_id))
+                self.activate(BlindPractice(self.store,c.session_id,commission_per_contract=c.commission_per_contract,
+                    fee_per_contract=c.fee_per_contract,slippage_ticks=c.slippage_ticks,max_fill_per_bar=c.max_fill_per_bar))
                 return self.project()
             if a=="resume":
                 if p is not None and p.attempt_id!=c.attempt_id and not p._state["hindsight"]:

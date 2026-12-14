@@ -223,3 +223,11 @@ def test_actual_markers_only_explicit_links(tmp_path):
             assert d["performance"]["trade_ids"]==[tid]
             assert c.get(path,params=params("replay")).json()["data"]["markers"]==[]
     finally: w.close()
+
+def test_journal_date_direction_filters(workspace):
+    _,c=workspace
+    url="/api/workspace/journal"
+    assert c.get(url,params={**params(),"date_from":"2026-12-10","date_to":"2026-12-10","direction":"long"}).json()["data"]["total"]==1
+    assert c.get(url,params={**params(),"date_from":"2026-12-11"}).json()["data"]["total"]==0
+    assert c.get(url,params={**params(),"direction":"short"}).json()["data"]["total"]==0
+    assert c.get(url,params={**params(),"date_from":"2026-12-11","date_to":"2026-12-10"}).status_code==422
