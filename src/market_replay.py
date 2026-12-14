@@ -113,6 +113,9 @@ class MarketReplay:
         require(type(seq) is int and 0 <= seq <= self._sequence_at(at),
                 "sequence unavailable at cursor")
         require(seq == 0 or any(k[1] == seq for k in self._keys), "unknown event sequence")
+        prior = bisect_right(self._keys, (at, -1))
+        require(seq >= (self._keys[prior-1][1] if prior else 0),
+                "sequence cannot omit events strictly before cursor time")
         return self._move(at, seq)
 
     def reset(self):
