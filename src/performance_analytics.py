@@ -296,7 +296,46 @@ def summarize(rows, events=None, fills=None):
         execution_checks={k:dict(Counter(r["execution"]["checks"][k]["status"] for r in executed))
                           for k in ("position_size","opening_risk","confirmation","entry_zone",
                                     "invalidation","early_exit","stop_adjustments")},
-        observations=behavior(rows), small_sample=len(closed)<MIN_SAMPLE)
+        observations=behavior(rows),
+        execution_consistency=execution_summary(executed), small_sample=len(closed)<MIN_SAMPLE)
+
+
+
+def execution_summary(rows):
+    def rate(values):
+        values=list(values)
+        known=[v for v in values if v is not None]
+        return dict(value=out(Decimal(sum(known))/len(known)) if known else None,
+                    known_count=len(known),sample_size=len(values))
+    def assessed(row,key):
+        status=row["execution"]["checks"][key]["status"]
+        return True if status=="consistent_with_plan" else False if status=="confirmed_deviation" else None
+    def confirmation(row):
+        value=row["execution"]["confirmation_status"]
+        return None if value is None else value=="completed"
+    # Reentry is descriptive only: another recorded trade in the same entry
+    # trading date, contract, direction and explicitly supplied setup.
+    known_keys=Counter((r["dimensions"]["trading_date"],r["instrument"]["contract_id"],
+                        r["dimensions"]["direction"],r["dimensions"]["setup"])
+                       for r in rows if r["dimensions"]["setup"] is not None)
+    by_adherence={}
+    for status in ("confirmed_deviation","possible_deviation",None):
+        group=[r for r in rows if r["execution"]["adherence"]==status]
+        by_adherence[status or "unavailable"]=outcomes(group,"net_realized_usd")
+    reported=[r for r in rows if r["user_reported_followed_plan"]]
+    return dict(size_within_plan=rate(assessed(r,"position_size") for r in rows),
+                opening_risk_within_plan=rate(assessed(r,"opening_risk") for r in rows),
+                associated_checklist_completed=rate(confirmation(r) for r in rows),
+                confirmed_deviation_count=sum(r["execution"]["adherence"]=="confirmed_deviation" for r in rows),
+                possible_deviation_count=sum(r["execution"]["adherence"]=="possible_deviation" for r in rows),
+                user_reported_followed_plan_count=len(reported),
+                user_note_coverage=sum(r["has_user_note"] for r in rows),
+                sample_size=len(rows),
+                net_by_adherence=by_adherence,
+                net_when_user_reports_followed_plan=outcomes(reported,"net_realized_usd"),
+                additional_same_setup_entries=sum(max(n-1,0) for n in known_keys.values()),
+                setup_coverage=sum(known_keys.values()),
+                stop_adjustment_count=sum(len(r["execution"]["stop_adjustments"]) for r in rows))
 
 
 def behavior(rows):
@@ -348,7 +387,8 @@ class PerformanceAnalytics:
                     dims = dict(trading_date=day, time_of_day=dt(start).astimezone(ET).strftime("%H:00")
                                 if start else None,
                                 day_of_week=date.fromisoformat(day).strftime("%A") if day else None,
-                                direction=trade["direction"], family=scenario["family"] if scenario else None,
+                                direction=trade["direction"], family=(scenario["family"] if scenario else trade["setup"]
+                                        if trade["setup"] in ("reversal","continuation") else None),
                                 setup=setup, contract_quantity=m["peak_position_quantity"] if start else None,
                                 planned_risk=m["initial_planned_risk_usd"], holding_seconds=m["holding_seconds"],
                                 confirmation_status=quality["confirmation_status"],
@@ -359,11 +399,19 @@ class PerformanceAnalytics:
                     if link and m["status"]=="closed":
                         candles = self.journal.storage.candles_at(link["session_id"],cutoff,timeframe="1m")
                     exc = excursions(trade,candles,cutoff)
+                    if link and m["status"]=="closed" and any(
+                        dt(g["last_known"]) < dt(m["exit_at"]) and dt(g["detected"]) > dt(m["entry_at"])
+                        for g in self.journal.storage.gaps_at(link["session_id"],cutoff)):
+                        exc = excursions(trade,[],cutoff)
+                        exc["reason"]="recorded gap overlaps holding window"
                     result.append(dict(trade_id=tid, category=category, instrument=trade["instrument"],
                         dimensions=dims, metrics=m, execution=quality, excursion=exc,
                         decision_snapshot_id=snapshot["snapshot_id"] if snapshot else None,
                         decision_snr_directions=snr, decision_reference=link,
                         observation_counts=dict(counts), has_user_note=bool(notes),
+                        user_reported_followed_plan="followed_plan" in counts,
+                        user_observations=[dict(record_id=rec["record_id"], tags=rec["data"]["observations"])
+                                           for rec in records if rec["kind"]=="note"],
                         observation_record_ids=[rec["record_id"] for rec in records if rec["kind"]=="note"],
                         realized_events=realized_events(trade),
                         execution_costs=[dict(at=f["executed_at"],commission=f["commission"],fees=f["fees"])
@@ -389,7 +437,7 @@ class PerformanceAnalytics:
                           sorted(buckets.items(),key=lambda p:(p[0] is not None,str(p[0])))]
             return dict(schema_version=VERSION, category=category, cutoff_utc=stamp(cutoff_utc),
                         summary=summarize(rows), rows=rows, groups=groups,
-                        limitations=LIMITATIONS)
+                        limitations=list(LIMITATIONS))
 
     def longitudinal(self, *, category, cutoff_utc, period="day", filters=None):
         if period not in ("day","week","month"):
@@ -421,7 +469,21 @@ class PerformanceAnalytics:
                     (r["metrics"]["realized_net_r"] for r in completed),"mean")
                 ranked=[r for r in completed if r["metrics"]["net_realized_usd"] is not None]
                 ranked.sort(key=lambda r:(dec(r["metrics"]["net_realized_usd"]),r["trade_id"]))
+                assessed_rows=[r for r in cohort if any(v["status"] in ("consistent_with_plan","confirmed_deviation")
+                    for v in r["execution"]["checks"].values())]
+                def deviation_count(r):
+                    return sum(v["status"]=="confirmed_deviation" for v in r["execution"]["checks"].values())
+                # Compare only equal coverage of the two quantitative plan checks.
+                fully_assessed=[r for r in assessed_rows if all(r["execution"]["checks"][k]["status"] in
+                    ("consistent_with_plan","confirmed_deviation") for k in ("position_size","opening_risk"))]
+                ranked_quality=sorted(fully_assessed,key=lambda r:(deviation_count(r),r["trade_id"]))
                 periods.append(dict(period=key,summary=s,
+                    best_execution_id=ranked_quality[0]["trade_id"] if ranked_quality else None,
+                    worst_execution_id=ranked_quality[-1]["trade_id"] if ranked_quality else None,
+                    execution_ranking_metric="confirmed deviations across size and opening risk only; ties by trade ID",
+                    execution_ranking_coverage=len(fully_assessed),
+                    user_observations=[dict(trade_id=r["trade_id"],observations=r["user_observations"])
+                                       for r in cohort if r["user_observations"]],
                     best_net_trade_id=ranked[-1]["trade_id"] if ranked else None,
                     worst_net_trade_id=ranked[0]["trade_id"] if ranked else None,
                     ranking_metric="closed trade net P&L, not execution quality",
@@ -435,7 +497,7 @@ class PerformanceAnalytics:
             return dict(schema_version=VERSION,category=category,cutoff_utc=stamp(cutoff_utc),
                         period=period,periods=periods,unexecuted_count=sum(
                             r["metrics"]["status"]=="unexecuted" for r in rows),
-                        limitations=LIMITATIONS)
+                        limitations=list(LIMITATIONS))
 
 
 def period_key(day,period):
