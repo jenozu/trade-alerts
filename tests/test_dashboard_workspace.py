@@ -109,7 +109,7 @@ def test_manual_journal_and_csv(workspace):
     assert c.post(url+"/fills",json={**fill,"confirm":True}).status_code==409
     d=c.get(url,params=params()).json()["data"]
     common["expected_record_id"]=d["history"][-1]["record_id"]
-    csv={**common,"content":"side,time,price,qty,contract\\nsell,2026-12-10T14:30:00Z,20008,1,MNQZ26\\nsell,2026-12-10T14:31:00Z,20009,1,MNQZ26\\n".replace("\\\\n","\\n"),
+    csv={**common,"content":"\n".join(["side,time,price,qty,contract","sell,2026-12-10T14:30:00Z,20008,1,MNQZ26","sell,2026-12-10T14:31:00Z,20009,1,MNQZ26",""]),
          "mapping":{"side":"side","timestamp":"time","price":"price","quantity":"qty","contract":"contract"},
          "source":"dashboard-test","scope":"one-trade"}
     p=c.post(url+"/csv/preview",json=csv)

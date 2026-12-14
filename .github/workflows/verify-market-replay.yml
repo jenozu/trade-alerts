@@ -21,7 +21,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install -r requirements.txt playwright
+      - run: python -m pip install -r requirements.txt -r requirements-live-integration.txt playwright
       - name: Replay, journal, storage and shared contracts
         run: python -m pytest -q tests/test_market_replay.py tests/test_trading_journal.py tests/test_session_storage.py tests/test_live_contracts.py
       - name: Synthetic dashboard example
@@ -37,7 +37,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install -r requirements.txt
+      - run: python -m pip install -r requirements.txt -r requirements-live-integration.txt
       - run: python -m pytest -q tests/test_market_replay.py tests/test_trading_journal.py tests/test_session_storage.py
       - run: python -m examples.live_first_market_replay
   pinned-application:

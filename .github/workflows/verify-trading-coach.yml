@@ -26,7 +26,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install -r requirements.txt playwright
+      - run: python -m pip install -r requirements.txt -r requirements-live-integration.txt playwright
       - run: python -m pytest -q tests/test_trading_coach.py
       - run: python -m pytest -q tests/test_performance_analytics.py tests/test_trading_journal.py tests/test_session_storage.py tests/test_live_contracts.py
       - run: python -m examples.live_first_trading_coach
@@ -51,7 +51,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install -r requirements.txt
+      - run: python -m pip install -r requirements.txt -r requirements-live-integration.txt
       - run: python -m pytest -q tests/test_trading_coach.py tests/test_performance_analytics.py tests/test_trading_journal.py tests/test_session_storage.py
       - name: Overlay verified replay source (CI only)
         shell: bash
