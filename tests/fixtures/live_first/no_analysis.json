@@ -1,0 +1,163 @@
+{
+  "contract_type": "mnq-live",
+  "schema_version": "1.0.0",
+  "snapshot_id": "synthetic:example:1",
+  "session_id": "synthetic:example",
+  "sequence": 1,
+  "revision": 0,
+  "supersedes_id": null,
+  "as_of_utc": "2026-12-10T14:28:00+00:00",
+  "analysis_at_utc": "2026-12-10T14:28:00+00:00",
+  "session_et": {
+    "timezone": "America/New_York",
+    "timestamp": "2026-12-10T09:28:00-05:00",
+    "trading_date": "2026-12-10",
+    "phase": "premarket"
+  },
+  "instrument": {
+    "symbol": "MNQ",
+    "contract_id": "SYNTH:MNQ:2026-12",
+    "contract_name": "MNQZ26",
+    "tick_size": 0.25,
+    "tick_value": 0.5,
+    "point_multiplier": 2,
+    "currency": "USD",
+    "rollover_id": "synthetic-2026-12",
+    "data_source": "synthetic",
+    "metadata_verified": false
+  },
+  "feed": {
+    "connection": "disconnected",
+    "freshness": "unknown",
+    "last_received_utc": null,
+    "age_seconds": null,
+    "reason": "no data",
+    "warnings": [
+      "synthetic disconnected"
+    ],
+    "completed_age_seconds": null,
+    "max_completed_age_seconds": 90
+  },
+  "last_completed_candle": null,
+  "provisional_candle": null,
+  "timeframes": {
+    "1m": {
+      "structure": null,
+      "snr": {
+        "timeframe": "1m",
+        "value": null,
+        "direction": null,
+        "slope": null,
+        "change": null,
+        "history": [],
+        "candle_utc": null,
+        "available_at_utc": null,
+        "completed": null,
+        "availability": "warmup",
+        "calculation_version": "signed-close14-wilder-atr14-v1"
+      }
+    },
+    "5m": {
+      "structure": null,
+      "snr": {
+        "timeframe": "5m",
+        "value": null,
+        "direction": null,
+        "slope": null,
+        "change": null,
+        "history": [],
+        "candle_utc": null,
+        "available_at_utc": null,
+        "completed": null,
+        "availability": "warmup",
+        "calculation_version": "signed-close14-wilder-atr14-v1"
+      }
+    },
+    "15m": {
+      "structure": null,
+      "snr": {
+        "timeframe": "15m",
+        "value": null,
+        "direction": null,
+        "slope": null,
+        "change": null,
+        "history": [],
+        "candle_utc": null,
+        "available_at_utc": null,
+        "completed": null,
+        "availability": "warmup",
+        "calculation_version": "signed-close14-wilder-atr14-v1"
+      }
+    },
+    "30m": {
+      "structure": null,
+      "snr": {
+        "timeframe": "30m",
+        "value": null,
+        "direction": null,
+        "slope": null,
+        "change": null,
+        "history": [],
+        "candle_utc": null,
+        "available_at_utc": null,
+        "completed": null,
+        "availability": "warmup",
+        "calculation_version": "signed-close14-wilder-atr14-v1"
+      }
+    },
+    "1h": {
+      "structure": null,
+      "snr": {
+        "timeframe": "1h",
+        "value": null,
+        "direction": null,
+        "slope": null,
+        "change": null,
+        "history": [],
+        "candle_utc": null,
+        "available_at_utc": null,
+        "completed": null,
+        "availability": "warmup",
+        "calculation_version": "signed-close14-wilder-atr14-v1"
+      }
+    },
+    "4h": {
+      "structure": null,
+      "snr": {
+        "timeframe": "4h",
+        "value": null,
+        "direction": null,
+        "slope": null,
+        "change": null,
+        "history": [],
+        "candle_utc": null,
+        "available_at_utc": null,
+        "completed": null,
+        "availability": "warmup",
+        "calculation_version": "signed-close14-wilder-atr14-v1"
+      }
+    }
+  },
+  "htf_context": null,
+  "ltf_momentum": null,
+  "alignment": null,
+  "levels": null,
+  "liquidity": null,
+  "fair_value_gaps": null,
+  "support_resistance": null,
+  "draw_on_liquidity": null,
+  "preferred_scenario": null,
+  "alternative_scenario": null,
+  "setup_state": "NO ANALYSIS",
+  "drawings": [],
+  "warnings": [
+    "SYNTHETIC MANUAL EXAMPLE — NOT ENGINE OUTPUT"
+  ],
+  "observations": [],
+  "provenance": {
+    "analysis_origin": "manual_example",
+    "strategy_version": "not_executed",
+    "config_version": "fixture-v1",
+    "dataset_id": "synthetic:example"
+  }
+}

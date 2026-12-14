@@ -1,0 +1,1603 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MNQ Live First wire contract 1.0.0",
+  "description": "Shape schema; Python semantic validators also required. Select $defs for nested standalone records.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/snapshot"
+    },
+    {
+      "$ref": "#/$defs/event"
+    }
+  ],
+  "$defs": {
+    "instrument": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "symbol": {
+          "enum": [
+            "MNQ"
+          ]
+        },
+        "contract_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "contract_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tick_size": {
+          "const": 0.25
+        },
+        "tick_value": {
+          "const": 0.5
+        },
+        "point_multiplier": {
+          "const": 2
+        },
+        "currency": {
+          "enum": [
+            "USD"
+          ]
+        },
+        "rollover_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "data_source": {
+          "enum": [
+            "synthetic",
+            "projectx_live",
+            "projectx_history",
+            "recorded",
+            "reconstructed"
+          ]
+        },
+        "metadata_verified": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "symbol",
+        "contract_id",
+        "contract_name",
+        "tick_size",
+        "tick_value",
+        "point_multiplier",
+        "currency",
+        "rollover_id",
+        "data_source",
+        "metadata_verified"
+      ]
+    },
+    "zone": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "lower": {
+          "type": "number"
+        },
+        "upper": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "lower",
+        "upper"
+      ]
+    },
+    "candle": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "instrument": {
+          "$ref": "#/$defs/instrument"
+        },
+        "timeframe": {
+          "enum": [
+            "1m",
+            "5m",
+            "15m",
+            "30m",
+            "1h",
+            "4h"
+          ]
+        },
+        "open_utc": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "(Z|\\+00:00)$"
+        },
+        "close_utc": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "(Z|\\+00:00)$"
+        },
+        "available_at_utc": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "(Z|\\+00:00)$"
+        },
+        "received_at_utc": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "(Z|\\+00:00)$"
+        },
+        "completed": {
+          "type": "boolean"
+        },
+        "open": {
+          "type": "number"
+        },
+        "high": {
+          "type": "number"
+        },
+        "low": {
+          "type": "number"
+        },
+        "close": {
+          "type": "number"
+        },
+        "volume": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "instrument",
+        "timeframe",
+        "open_utc",
+        "close_utc",
+        "available_at_utc",
+        "received_at_utc",
+        "completed",
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume"
+      ]
+    },
+    "feed": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "connection": {
+          "enum": [
+            "connected",
+            "disconnected",
+            "reconnecting",
+            "unknown"
+          ]
+        },
+        "freshness": {
+          "enum": [
+            "fresh",
+            "stale",
+            "unknown",
+            "degraded"
+          ]
+        },
+        "last_received_utc": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "(Z|\\+00:00)$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "age_seconds": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "completed_age_seconds": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "max_completed_age_seconds": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "connection",
+        "freshness",
+        "last_received_utc",
+        "age_seconds",
+        "reason",
+        "warnings",
+        "completed_age_seconds",
+        "max_completed_age_seconds"
+      ]
+    },
+    "snr": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "timeframe": {
+          "enum": [
+            "1m",
+            "5m",
+            "15m",
+            "30m",
+            "1h",
+            "4h"
+          ]
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "direction": {
+          "anyOf": [
+            {
+              "enum": [
+                "bullish",
+                "bearish",
+                "neutral"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "slope": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "change": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "history": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "candle_utc": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "(Z|\\+00:00)$"
+              },
+              "available_at_utc": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "(Z|\\+00:00)$"
+              },
+              "value": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "candle_utc",
+              "available_at_utc",
+              "value"
+            ]
+          }
+        },
+        "candle_utc": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "(Z|\\+00:00)$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "available_at_utc": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "(Z|\\+00:00)$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "completed": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "availability": {
+          "enum": [
+            "available",
+            "warmup",
+            "missing",
+            "zero_atr",
+            "unavailable"
+          ]
+        },
+        "calculation_version": {
+          "enum": [
+            "signed-close14-wilder-atr14-v1"
+          ]
+        }
+      },
+      "required": [
+        "timeframe",
+        "value",
+        "direction",
+        "slope",
+        "change",
+        "history",
+        "candle_utc",
+        "available_at_utc",
+        "completed",
+        "availability",
+        "calculation_version"
+      ]
+    },
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "type": "string",
+          "minLength": 1
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "observed_at_utc": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "(Z|\\+00:00)$"
+        },
+        "available_at_utc": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "(Z|\\+00:00)$"
+        },
+        "completed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "description",
+        "observed_at_utc",
+        "available_at_utc",
+        "completed"
+      ]
+    },
+    "level": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "type": "string",
+          "minLength": 1
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "timeframe": {
+          "enum": [
+            "1m",
+            "5m",
+            "15m",
+            "30m",
+            "1h",
+            "4h",
+            "1d",
+            "session"
+          ]
+        },
+        "zone": {
+          "$ref": "#/$defs/zone"
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "type": "string",
+          "minLength": 1
+        },
+        "available_at_utc": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "(Z|\\+00:00)$"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "label",
+        "timeframe",
+        "zone",
+        "source",
+        "status",
+        "available_at_utc"
+      ]
+    },
+    "confirmation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "enum": [
+            "outstanding",
+            "completed"
+          ]
+        },
+        "evidence_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "description",
+        "status",
+        "evidence_id"
+      ]
+    },
+    "scenario": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "direction": {
+          "enum": [
+            "long",
+            "short"
+          ]
+        },
+        "family": {
+          "type": "string",
+          "minLength": 1
+        },
+        "preference": {
+          "enum": [
+            "preferred",
+            "alternative"
+          ]
+        },
+        "state": {
+          "enum": [
+            "WAIT",
+            "WATCH",
+            "READY",
+            "ENTRY VALID",
+            "INVALIDATED",
+            "NO ANALYSIS"
+          ]
+        },
+        "evidence_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "htf_context": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ltf_momentum": {
+          "type": "string",
+          "minLength": 1
+        },
+        "confirmations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/confirmation"
+          }
+        },
+        "entry_zone": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/zone"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stop_loss": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/level"
+          },
+          "maxItems": 4
+        },
+        "invalidation_conditions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "risk_distance_points": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "risk_warnings": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "required": [
+        "id",
+        "direction",
+        "family",
+        "preference",
+        "state",
+        "evidence_ids",
+        "htf_context",
+        "ltf_momentum",
+        "confirmations",
+        "entry_zone",
+        "stop_loss",
+        "targets",
+        "invalidation_conditions",
+        "risk_distance_points",
+        "risk_warnings"
+      ]
+    },
+    "drawing": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "enum": [
+            "horizontal_line",
+            "zone"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "zone": {
+          "$ref": "#/$defs/zone"
+        },
+        "timeframe": {
+          "enum": [
+            "1m",
+            "5m",
+            "15m",
+            "30m",
+            "1h",
+            "4h",
+            "1d",
+            "session"
+          ]
+        },
+        "scenario_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "enum": [
+            "active",
+            "stale",
+            "invalidated",
+            "reached"
+          ]
+        },
+        "available_at_utc": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "(Z|\\+00:00)$"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "label",
+        "zone",
+        "timeframe",
+        "scenario_id",
+        "source",
+        "status",
+        "available_at_utc"
+      ]
+    },
+    "timeframe": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "structure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/evidence"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "snr": {
+          "$ref": "#/$defs/snr"
+        }
+      },
+      "required": [
+        "structure",
+        "snr"
+      ]
+    },
+    "snapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "contract_type": {
+          "enum": [
+            "mnq-live"
+          ]
+        },
+        "schema_version": {
+          "enum": [
+            "1.0.0"
+          ]
+        },
+        "snapshot_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "session_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "supersedes_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "as_of_utc": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "(Z|\\+00:00)$"
+        },
+        "analysis_at_utc": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "(Z|\\+00:00)$"
+        },
+        "session_et": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "timezone": {
+              "enum": [
+                "America/New_York"
+              ]
+            },
+            "timestamp": {
+              "type": "string",
+              "minLength": 1
+            },
+            "trading_date": {
+              "type": "string",
+              "format": "date"
+            },
+            "phase": {
+              "enum": [
+                "premarket",
+                "rth",
+                "overnight",
+                "other"
+              ]
+            }
+          },
+          "required": [
+            "timezone",
+            "timestamp",
+            "trading_date",
+            "phase"
+          ]
+        },
+        "instrument": {
+          "$ref": "#/$defs/instrument"
+        },
+        "feed": {
+          "$ref": "#/$defs/feed"
+        },
+        "last_completed_candle": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/candle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "provisional_candle": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/candle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "timeframes": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "1m": {
+              "$ref": "#/$defs/timeframe"
+            },
+            "5m": {
+              "$ref": "#/$defs/timeframe"
+            },
+            "15m": {
+              "$ref": "#/$defs/timeframe"
+            },
+            "30m": {
+              "$ref": "#/$defs/timeframe"
+            },
+            "1h": {
+              "$ref": "#/$defs/timeframe"
+            },
+            "4h": {
+              "$ref": "#/$defs/timeframe"
+            }
+          },
+          "required": [
+            "1m",
+            "5m",
+            "15m",
+            "30m",
+            "1h",
+            "4h"
+          ]
+        },
+        "htf_context": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ltf_momentum": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "alignment": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "levels": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/level"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "liquidity": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/level"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fair_value_gaps": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/level"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "support_resistance": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/level"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "draw_on_liquidity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/level"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "preferred_scenario": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/scenario"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "alternative_scenario": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/scenario"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "setup_state": {
+          "enum": [
+            "WAIT",
+            "WATCH",
+            "READY",
+            "ENTRY VALID",
+            "INVALIDATED",
+            "NO ANALYSIS"
+          ]
+        },
+        "drawings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/drawing"
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "observations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/evidence"
+          }
+        },
+        "provenance": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "analysis_origin": {
+              "enum": [
+                "manual_example",
+                "engine_recorded",
+                "engine_reconstructed"
+              ]
+            },
+            "strategy_version": {
+              "type": "string",
+              "minLength": 1
+            },
+            "config_version": {
+              "type": "string",
+              "minLength": 1
+            },
+            "dataset_id": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "analysis_origin",
+            "strategy_version",
+            "config_version",
+            "dataset_id"
+          ]
+        }
+      },
+      "required": [
+        "contract_type",
+        "schema_version",
+        "snapshot_id",
+        "session_id",
+        "sequence",
+        "revision",
+        "supersedes_id",
+        "as_of_utc",
+        "analysis_at_utc",
+        "session_et",
+        "instrument",
+        "feed",
+        "last_completed_candle",
+        "provisional_candle",
+        "timeframes",
+        "htf_context",
+        "ltf_momentum",
+        "alignment",
+        "levels",
+        "liquidity",
+        "fair_value_gaps",
+        "support_resistance",
+        "draw_on_liquidity",
+        "preferred_scenario",
+        "alternative_scenario",
+        "setup_state",
+        "drawings",
+        "warnings",
+        "observations",
+        "provenance"
+      ]
+    },
+    "fill": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "side": {
+          "enum": [
+            "buy",
+            "sell"
+          ]
+        },
+        "quantity": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "price": {
+          "type": "number"
+        },
+        "fees_usd": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fill_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "plan_snapshot_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "execution_cost_source": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "side",
+        "quantity",
+        "price",
+        "fees_usd",
+        "reason"
+      ]
+    },
+    "event": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "contract_type": {
+          "enum": [
+            "mnq-live"
+          ]
+        },
+        "schema_version": {
+          "enum": [
+            "1.0.0"
+          ]
+        },
+        "event_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "session_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "kind": {
+          "enum": [
+            "candle",
+            "feed",
+            "snapshot",
+            "revision",
+            "rollover",
+            "restart",
+            "observation",
+            "practice_trade",
+            "manual_fill",
+            "journal_note",
+            "coach_review"
+          ]
+        },
+        "occurred_at_utc": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "(Z|\\+00:00)$"
+        },
+        "available_at_utc": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "(Z|\\+00:00)$"
+        },
+        "instrument": {
+          "$ref": "#/$defs/instrument"
+        },
+        "origin": {
+          "enum": [
+            "synthetic",
+            "recorded",
+            "reconstructed",
+            "practice",
+            "manual_actual"
+          ]
+        },
+        "snapshot_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "related_event_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "trade_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "details": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "contract_type",
+        "schema_version",
+        "event_id",
+        "session_id",
+        "sequence",
+        "kind",
+        "occurred_at_utc",
+        "available_at_utc",
+        "instrument",
+        "origin",
+        "snapshot_id",
+        "related_event_id",
+        "trade_id",
+        "details"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "candle"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "details": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "candle": {
+                    "$ref": "#/$defs/candle"
+                  }
+                },
+                "required": [
+                  "candle"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "feed"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "details": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "message": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "message"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "snapshot"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "details": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "snapshot_digest": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  }
+                },
+                "required": [
+                  "snapshot_digest"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "revision"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "details": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "snapshot_digest": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  }
+                },
+                "required": [
+                  "snapshot_digest"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "rollover"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "details": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "next_instrument": {
+                    "$ref": "#/$defs/instrument"
+                  }
+                },
+                "required": [
+                  "next_instrument"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "restart"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "details": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "last_snapshot_id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "last_snapshot_sequence": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                },
+                "required": [
+                  "last_snapshot_id",
+                  "last_snapshot_sequence"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "observation"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "details": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "message": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "message"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "practice_trade"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "details": {
+                "$ref": "#/$defs/fill"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "manual_fill"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "details": {
+                "$ref": "#/$defs/fill"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "journal_note"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "details": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "message": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "message"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "coach_review"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "details": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "message": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "evidence_snapshot_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "evidence_event_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                },
+                "required": [
+                  "message",
+                  "evidence_snapshot_ids",
+                  "evidence_event_ids"
+                ]
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}
