@@ -12,7 +12,8 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from src.live_first_runtime import Orchestrator,Publication,stamp
 from src.live_first_sources import Synthetic,Mock
 
-def create_app(mode="synthetic", *, subscription=None, gaps=(), interval=1):
+def create_app(mode="synthetic", *, subscription=None, gaps=(), interval=1, workspace_directory=None, workspace_demo=False):
+    if workspace_demo and (mode!="synthetic" or not workspace_directory): raise ValueError("demo requires synthetic mode and explicit workspace directory")
     if mode not in ("synthetic","mock","live"): raise ValueError("unknown mode")
     if mode=="live" and subscription not in ("sim","live"): raise ValueError("explicit subscription required")
     normalized=[]
@@ -54,12 +55,25 @@ def create_app(mode="synthetic", *, subscription=None, gaps=(), interval=1):
             if runtime and runtime.recorder: runtime.recorder.close()
     @asynccontextmanager
     async def lifespan(app):
+        app.state.workspace=None
+        if workspace_directory is not None:
+            try:
+                from src.dashboard_workspace import Workspace
+                app.state.workspace=Workspace(workspace_directory,demo=workspace_demo)
+            except Exception:
+                # Storage failure must not stop the read-only live runtime.
+                app.state.workspace=None
         stop.clear(); thread=Thread(target=worker,daemon=True,name="mnq-runtime"); thread.start()
         try: yield
         finally:
             stop.set(); thread.join(timeout=10)
             publication.set(dict(mode=mode,status="stopped",bundle=None))
+            if app.state.workspace is not None:
+                app.state.workspace.close()
+                app.state.workspace=None
     app=FastAPI(lifespan=lifespan)
+    from src.dashboard_workspace import install_workspace
+    install_workspace(app)
     app.add_middleware(TrustedHostMiddleware,allowed_hosts=["127.0.0.1","localhost","testserver"])
     @app.get("/api/state")
     def state():
@@ -88,9 +102,10 @@ def create_app(mode="synthetic", *, subscription=None, gaps=(), interval=1):
 def main():
     p=argparse.ArgumentParser(); p.add_argument("--mode",choices=["synthetic","mock","live"],default="synthetic")
     p.add_argument("--subscription",choices=["sim","live"]); p.add_argument("--approved-gaps")
+    p.add_argument("--workspace-directory"); p.add_argument("--workspace-demo",action="store_true")
     p.add_argument("--port",type=int,default=8765); a=p.parse_args()
     gaps=json.loads(Path(a.approved_gaps).read_text()) if a.approved_gaps else []
     if a.mode=="live" and not a.approved_gaps: p.error("live requires explicitly reviewed closure intervals JSON")
     import uvicorn
-    uvicorn.run(create_app(a.mode,subscription=a.subscription,gaps=gaps),host="127.0.0.1",port=a.port,access_log=False)
+    uvicorn.run(create_app(a.mode,subscription=a.subscription,gaps=gaps,workspace_directory=a.workspace_directory,workspace_demo=a.workspace_demo),host="127.0.0.1",port=a.port,access_log=False)
 if __name__=="__main__": main()
