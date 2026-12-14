@@ -11,8 +11,8 @@ from threading import RLock
 from uuid import uuid4
 
 from .live_contracts import (
-    CONTRACT_TYPE, SCHEMA_VERSION, TIMEFRAMES, canonical_bytes, digest, identity,
-    require, same_metadata, source_namespace, utc, validate_candle,
+    CONTRACT_TYPE, SCHEMA_VERSION, TIMEFRAMES, canonical_bytes, digest,
+    same_metadata, source_namespace, utc, validate_candle,
     validate_event_sequence, validate_instrument, validate_record_event,
     validate_snapshot, validate_snapshot_sequence, validate_snr,
 )
@@ -366,7 +366,9 @@ class SessionStorage:
         e = event if event is not None else self._make_event(
             sid,s["instrument"],"revision" if s["revision"] else "snapshot",s["analysis_at_utc"],
             {"snapshot_digest":digest(s)},event_id="snapshot:"+digest(ref),
-            occurred=s["as_of_utc"],snapshot_id=ref)
+            occurred=s["as_of_utc"],snapshot_id=ref,
+            origin=("reconstructed" if source_namespace(s["instrument"])!="synthetic" and
+                    s["provenance"]["analysis_origin"]=="engine_reconstructed" else None))
         check(e["session_id"] == sid, "snapshot event session mismatch")
         self._append_event(e,publishing=s)
         check(self._one("SELECT 1 FROM events WHERE snapshot_id=? AND kind IN ('snapshot','revision')",
@@ -408,8 +410,15 @@ class SessionStorage:
             for tf,value in provisional.items():
                 if value is not None:
                     validate_snr(value,s["as_of_utc"])
-                    check(value["timeframe"]==tf and value["completed"] is False,
+                    check(value["timeframe"]==tf and value["completed"] is not True,
                           "provisional SNR mismatch")
+            alignment = bundle.get("snr_alignment")
+            check(alignment is None or alignment in ("mixed","aligned_bullish","partial_bullish",
+                  "aligned_bearish","partial_bearish","neutral","unavailable","partial_neutral"),
+                  "unknown SNR alignment")
+            if "processing_ms" in bundle:
+                check(type(bundle["processing_ms"]) in (int,float) and bundle["processing_ms"] >= 0,
+                      "invalid processing duration")
             extras = {k:v for k,v in bundle.items() if k not in ("snapshot","candles")}
             extras["candle_event_ids"] = ids
             raw = canonical_bytes(extras)
@@ -472,8 +481,21 @@ class SessionStorage:
             return result
 
     def latest_snapshot_at(self, session_id, cutoff_utc, *, through_sequence=None):
-        values = self.snapshots_at(session_id,cutoff_utc,through_sequence=through_sequence)
-        return values[-1] if values else None
+        with self._mutex:
+            self._session(session_id)
+            sql = ("SELECT * FROM events WHERE session_id=? AND available<=? "
+                   "AND kind IN ('snapshot','revision')")
+            args = [session_id,stamp(cutoff_utc)]
+            if through_sequence is not None:
+                sql += " AND sequence<=?"
+                args.append(through_sequence)
+            row = self._one(sql+" ORDER BY sequence DESC LIMIT 1",args)
+            if row is None:
+                return None
+            e = decode(row)
+            s = self._snapshot_ref(session_id,e["snapshot_id"],cutoff_utc)
+            check(digest(s)==e["details"]["snapshot_digest"],"snapshot digest mismatch")
+            return s
 
     def candles_at(self, session_id, cutoff_utc, *, timeframe=None, through_sequence=None,
                    revisions=False):
