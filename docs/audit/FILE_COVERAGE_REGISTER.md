@@ -110,3 +110,12 @@ PR24 vs PR34 identical signed_snr.py blob 82378d5cdab43957774f3676256b31fe93f3ed
 |Topstep PR1 0b0accf: diagnostic/manifest.json, probe.js, popup.js, security doc|full relevant read-only diagnostic and permissions|only scripting/Topstep hosts; bounded type checks incomplete S-006; original written approval absent, P01 actual compatibility unknown|
 |Topstep PR1 0b0accf: live_first/export.py, sync.js, dependencies.json|full|synthetic exact identity, stale/invalidation checks, private owned drawings, no real chart adapter. Existing CI logs verified separately|
 |Original regression test inventory|32 test files scanned for fixture/mock/dependency/IO boundaries; selected synthetic tests scheduled|not all assertions substantively inspected or executed; no entire-suite coverage claim|
+
+
+|Path|Additional scope|Evidence|
+|---|---|---|
+|dashboard/src/workspace.tsx|remaining FeatureWorkspace, filters, session cursor, guided playback, coach history and preferences|reviewed 105–154; request generation guards, editor key/reload race hypothesis F-021; historical context explicit|
+|scripts/check_dashboard_workspace_browser.py, scripts/check_dashboard_practice_browser.py|full|actual final-head CSV failure and unexecuted subsequent stages; independent synchronization rerun planned|
+|.github/workflows/verify-dashboard-workspace.yml, .gitignore, .env.example (keys only)|full workflow/ignore and env name inventory|Windows and Linux checks; private artifacts ignored; legacy env keys present; no secrets retrieved|
+|docs/LIVE_FIRST_COMPONENTS.json, docs/LIVE_FIRST_DASHBOARD_FEATURE_DEPENDENCIES.json, integration/dashboard handoffs|full relevant provenance and startup sections|actual GitHub compare ancestry verified, local patch unavailable|
+|src/live_first_app.py, src/live_first_runtime.py, src/dashboard_workspace.py SyntheticRecorder/install_workspace|re-reviewed worker/lifecycle/guard|loopback, fail-closed optional store, sticky failure, shared lock/contention risk; operational probe pending|
