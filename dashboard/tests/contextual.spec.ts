@@ -21,10 +21,10 @@ test('4h warmup: independently ready levels, developing/final and no action',asy
  await expect(panel.getByTestId('context-overnight')).toContainText('Completed');
  await expect(panel.getByTestId('context-premarket')).toContainText('Completed');
  expect(await page.locator('.legend [data-drawing-id]').evaluateAll(es=>es.map(e=>e.getAttribute('data-drawing-id')))).toEqual(ids);
+ await page.screenshot({path:'screenshots/independent-context.png',fullPage:true});
  await page.getByLabel('Session levels',{exact:true}).uncheck();
  await expect(page.locator('.legend [data-drawing-id]')).toHaveCount(0);
  await expect(panel).toBeVisible();
- await page.screenshot({path:'screenshots/independent-context.png',fullPage:true});
 });
 
 test('missing windows independent and stale display explicitly marked',async({page})=>{
