@@ -56,7 +56,7 @@ def audit(source, output, *, year=2025, repository=ROOT, family_policy=DEFAULT_F
                 item.get('sha256') != segment['feature_sha256'] or sha256_file(path) != segment['feature_sha256']):
             raise ValueError('Summary must match locked linked feature identity')
         files[f'scored_cache_candidate:{i}'] = path
-    files.update({f'code:{p.relative_to(repository)}': p for p in sorted((repository / 'src').glob('*.py'))})
+    files.update({f'code:{p.relative_to(repository).as_posix()}': p for p in sorted((repository / 'src').glob('*.py'))})
     for script in ('audit_linked_execution.py', 'derive_linked_sequences.py'):
         files[f'code:scripts/{script}'] = repository / 'scripts' / script
     config = deepcopy(yaml.safe_load(files['strategy'].read_text()))

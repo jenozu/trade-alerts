@@ -55,7 +55,12 @@ with sync_playwright() as p:
     page.get_by_label("Execution quantity").fill("2")
     page.get_by_label("Execution time UTC").fill("2026-12-10T14:28:30Z")
     page.get_by_label("Execution price").fill("20004")
-    page.get_by_role("button",name="Confirm journal record").click()
+    with page.expect_response(lambda r: r.request.method=="POST" and "/api/workspace/journal/" in r.url and r.url.endswith("/fills")) as fill_response:
+        page.get_by_role("button",name="Confirm journal record").click()
+    assert fill_response.value.ok, fill_response.value.status
+    expect(page.get_by_text("Local journal updated. Reloaded latest revision.",exact=True)).to_be_visible()
+    expect(page.get_by_role("heading",name="Recorded executions (selected category)")).to_be_visible()
+    expect(page.get_by_role("button",name="Confirm journal record")).to_be_enabled()
     expect(page.get_by_role("heading",name="Append journal record")).to_be_visible()
     page.get_by_label("Record type").select_option("csv")
     page.get_by_label("CSV file").set_input_files({"name":"synthetic.csv","mimeType":"text/csv","buffer":b"side,time,price,qty,contract\nsell,2026-12-10T14:30:00Z,20008,2,MNQZ26\n"})
@@ -97,9 +102,18 @@ with sync_playwright() as p:
     assert page.request.post(URL+"/api/workspace/guided",data={"action":"start","session_id":"synthetic:example","mode":"blind"}).status==422
     assert page.request.post(URL+"/api/workspace/blind",data={}).status==404
     go("Performance Analytics")
-    page.get_by_role("button",name="Generate report").click()
+    with page.expect_response(lambda r: "/api/workspace/analytics?" in r.url and r.request.method=="GET") as report:
+        page.get_by_role("button",name="Generate report").click()
+    assert report.value.ok, report.value.status
+    from decimal import Decimal
+    summary=report.value.json()["data"]["report"]["summary"]
+    assert Decimal(summary["gross"]["value"])==34
+    assert summary["net"]["value"] is None
+    assert [Decimal(x["realized_pnl_usd"]) for x in summary["gross_equity"]["points"]]==[20,34]
+    assert [x["realized_pnl_usd"] for x in summary["net_equity"]["points"]]==[None,None]
     expect(page.get_by_role("heading",name="Financial performance · replay")).to_be_visible()
-    expect(page.get_by_role("img",name="Backend realized equity curve")).to_be_visible()
+    expect(page.get_by_text("Equity curve unavailable.",exact=True)).to_be_visible()
+    expect(page.get_by_role("img",name="Backend realized equity curve")).to_have_count(0)
     snap("06-analytics")
     go("Trading Coach")
     page.get_by_role("button",name="Load trades").click()
