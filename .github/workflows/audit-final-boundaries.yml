@@ -1,0 +1,35 @@
+name: Independent final privacy and practice boundary probes
+on:
+  push:
+    branches: [audit/live-first-v1.3]
+    paths:
+      - 'tests/audit/test_final_privacy_isolation.py'
+      - '.github/workflows/audit-final-boundaries.yml'
+permissions:
+  contents: read
+jobs:
+  probes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: audit
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: '027108f2ab62acfc59a7cb6c97bf6b51968882ec'
+          path: production
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Exact pinned synthetic boundary tests
+        working-directory: production
+        run: |
+          git rev-parse HEAD
+          test "$(git rev-parse HEAD)" = '027108f2ab62acfc59a7cb6c97bf6b51968882ec'
+          python -m pip install -r requirements.txt -r requirements-live-integration.txt
+          mkdir -p tests/audit
+          cp ../audit/tests/audit/test_final_privacy_isolation.py tests/audit/
+          python -m pytest -vv tests/audit/test_final_privacy_isolation.py

@@ -1,0 +1,86 @@
+name: Audit actual synthetic backend browser and restart
+on:
+  push:
+    branches: [audit/live-first-v1.3]
+    paths:
+      - 'tests/audit/check_browser_confirmed_revision.py'
+      - '.github/workflows/audit-actual-browser.yml'
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [workspace, practice]
+    env:
+      PYTHONPATH: ${{ github.workspace }}/production:${{ github.workspace }}/production/src
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: audit
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: '027108f2ab62acfc59a7cb6c97bf6b51968882ec'
+          path: production
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify pinned source and build
+        working-directory: production
+        run: |
+          test "$(git rev-parse HEAD)" = '027108f2ab62acfc59a7cb6c97bf6b51968882ec'
+          python -m pip install -r requirements.txt -r requirements-live-integration.txt playwright==1.51.0
+          python -m playwright install --with-deps chromium
+          python -m dashboard.export_fixtures
+          cd dashboard
+          npm install --no-audit --no-fund
+          npm run build
+      - name: Workspace browser with confirmed revision wait
+        if: matrix.mode == 'workspace'
+        working-directory: production
+        shell: bash
+        run: |
+          start_server() {
+            python -m src.live_first_app --mode synthetic --workspace-directory "$RUNNER_TEMP/audit-workspace" --workspace-demo > audit-server.log 2>&1 &
+            PID=$!
+            for n in $(seq 1 90); do curl -fsS http://127.0.0.1:8765/api/health && return; sleep 1; done
+            return 1
+          }
+          trap 'kill "$PID" 2>/dev/null || true' EXIT
+          start_server
+          python ../audit/tests/audit/check_browser_confirmed_revision.py
+          kill "$PID"; wait "$PID" || true
+          start_server
+          python scripts/check_dashboard_workspace_browser.py --restart
+      - name: Isolated practice and restart independently of workspace
+        if: matrix.mode == 'practice'
+        working-directory: production
+        shell: bash
+        run: |
+          start_server() {
+            python -m src.live_first_app --practice-only --port 8766 --workspace-directory "$RUNNER_TEMP/audit-practice" > audit-server.log 2>&1 &
+            PID=$!
+            for n in $(seq 1 60); do curl -fsS http://127.0.0.1:8766/api/practice/sessions && return; sleep 1; done
+            return 1
+          }
+          trap 'kill "$PID" 2>/dev/null || true' EXIT
+          start_server
+          python scripts/check_dashboard_practice_browser.py
+          kill "$PID"; wait "$PID" || true
+          start_server
+          python scripts/check_dashboard_practice_browser.py --restart
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: audit-synthetic-browser-${{ matrix.mode }}
+          path: |
+            production/dashboard-feature-screenshots/
+            production/audit-server.log

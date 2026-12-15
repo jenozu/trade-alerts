@@ -1,0 +1,69 @@
+name: Independent dashboard and Topstep synthetic probes
+on:
+  push:
+    branches: [audit/live-first-v1.3]
+    paths:
+      - 'tests/audit/dashboard-independent.spec.ts'
+      - 'tests/audit/topstep-independent.test.js'
+      - '.github/workflows/audit-dashboard-topstep.yml'
+permissions:
+  contents: read
+jobs:
+  dashboard:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: audit
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: '027108f2ab62acfc59a7cb6c97bf6b51968882ec'
+          path: production
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify and generate synthetic fixtures
+        working-directory: production
+        run: |
+          git rev-parse HEAD
+          test "$(git rev-parse HEAD)" = '027108f2ab62acfc59a7cb6c97bf6b51968882ec'
+          python -m pip install -r requirements.txt
+          python -m dashboard.export_fixtures
+          cp ../audit/tests/audit/dashboard-independent.spec.ts dashboard/tests/
+      - name: Browser and decoder probes
+        working-directory: production/dashboard
+        run: |
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
+          npm run build
+          npm test -- dashboard-independent.spec.ts
+  topstep:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: audit
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: jenozu/topstep
+          ref: '0b0accf960764fb65a2fcc126d5a7c1e5c6cc442'
+          path: topstep
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify and run synthetic diagnostic probe
+        working-directory: topstep
+        run: |
+          git rev-parse HEAD
+          test "$(git rev-parse HEAD)" = '0b0accf960764fb65a2fcc126d5a7c1e5c6cc442'
+          cp ../audit/tests/audit/topstep-independent.test.js tests/
+          node --test tests/topstep-independent.test.js
