@@ -27,3 +27,5 @@ All inputs synthetic or mocked. Full-path acceptance is NOT established merely b
 |23|Clear/update assistant lines while manual line exists|Topstep mock ownership and manual survival assertions pass|PASS synthetic only; real chart unverified|
 |24|Malformed API fields, cross-origin, wrong attempt/category|Original local API rejects; F-019 frontend timestamp acceptance|PARTIAL no full security penetration|
 |25|Optional service failure while runtime active|Source guard and original deterministic adapter failure; no independent concurrent optional-service test yet|PARTIAL|
+
+Update after run 49434601651: #14 actual synthetic Session Review/hindsight + guided replay verified through browser, recorder-to-practice remains blocked F-016; #15/16 actual isolated practice browser/restart passes; #20 actual practice coach and saved review passes, ordinary workspace coach not reached; #21 isolated practice restart passed but normal restart still pending; #19 report heading rendered, net equity assertion failure under unknown cost investigation. #25 independent recorder fault probe committed, pending.
