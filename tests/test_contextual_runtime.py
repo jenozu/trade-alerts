@@ -272,3 +272,22 @@ def test_mock_projectx_warmup_and_live_api_expiry(monkeypatch):
     assert expired.json()["bundle"] is None and "display" not in expired.json()
     assert expired.headers["cache-control"]=="no-store"
     runtime.close()
+
+
+def test_existing_structural_selection_reuses_canonical_drawings_only():
+    from src.live_first_sources import inst
+    from src.live_contracts import stable_drawing_id
+    instrument=inst()
+    base=dict(instrument=instrument,session_id="test",feed={"freshness":"fresh"})
+    def item(key,label,kind,source):
+        return dict(id=key,label=label,kind=kind,source=source,zone={"lower":20000,"upper":20000})
+    a=item("pool:old","pdh","liquidity","legacy.liquidity_registry")
+    b=item("pool:swing","external_swing_high","liquidity","legacy.liquidity_registry")
+    c=item("sr:zone","support","support_resistance","legacy.confluence_zones")
+    d=item("pool:inactive","external_swing_low","liquidity","legacy.liquidity_registry")
+    def draw(l,status="active",scenario=None):
+        return dict(id=stable_drawing_id(instrument,"test",l["id"],"horizontal_line"),
+                    status=status,scenario_id=scenario)
+    s=dict(base,liquidity=[a,b,d],support_resistance=[c],drawings=[draw(a),draw(b),draw(c),draw(d,"reached")])
+    assert selected_structural_ids(s)=={"liquidity":[b["id"]],"support_resistance":[c["id"]]}
+    assert selected_structural_ids(dict(s,feed={"freshness":"stale"})) is None

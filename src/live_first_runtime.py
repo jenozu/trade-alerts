@@ -204,7 +204,19 @@ class Orchestrator:
                 if (current.get("bundle") and self.last_cutoff is not None
                         and bucket(cutoff,1)==bucket(self.last_cutoff,1)
                         and current.get("display",{}).get("contextual_levels",{}).get("fresh")):
-                    return
+                    current_health=observation_feed(view,dict(as_of_utc=cutoff.isoformat(),
+                        instrument=inst,last_completed_candle=rows[-1] if rows else None),mode=self.mode)
+                    old_deadline=current.get("provider_expires_utc")
+                    # If the original lease has expired, publish a newly
+                    # validated snapshot rather than extending the old one.
+                    live_valid=(self.mode!="live" or (old_deadline is not None
+                        and datetime.now(UTC)<stamp(old_deadline)
+                        and stamp(old_deadline)<=stamp(view["provider_expires_utc"])))
+                    if (live_valid and current_health["freshness"]=="fresh"
+                            and current_health["max_completed_age_seconds"]==current["bundle"]["snapshot"]["feed"]["max_completed_age_seconds"]
+                            and (not rows or current_health["last_received_utc"] is not None
+                                and stamp(current_health["last_received_utc"])>=stamp(rows[-1]["received_at_utc"]))):
+                        return
             self.publication.updating(self.mode)
             counts=range(len(self.prefix)+1,len(rows)+1) if self.prefix else [len(rows)]
             if len(rows)==len(self.prefix): counts=[len(rows)]

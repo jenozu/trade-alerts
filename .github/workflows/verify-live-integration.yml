@@ -48,7 +48,6 @@ jobs:
           trap 'kill "$PID" 2>/dev/null || true' EXIT
           for n in $(seq 1 60); do curl -fsS http://127.0.0.1:8765/api/health && break; sleep 1; done
           python scripts/check_live_integration_browser.py
-          python scripts/check_contextual_runtime_browser.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -58,5 +57,33 @@ jobs:
             integration-tests.xml
             integration-full.xml
             integration-dashboard.png
-            contextual-runtime-dashboard.png
             integration-server.log
+
+  contextual-runtime:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    env:
+      PYTHONPATH: ${{ github.workspace }}:${{ github.workspace }}/src
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: python -m pip install -r requirements.txt -r requirements-live-integration.txt playwright
+      - name: Focused contextual runtime and timing
+        run: python -m pytest -q -s tests/test_contextual_runtime.py --junitxml=contextual-runtime-tests.xml
+      - run: npm install && npm run build
+        working-directory: dashboard
+      - run: python -m playwright install --with-deps chromium
+      - name: Actual contextual loopback backend and browser
+        run: python scripts/check_contextual_runtime_browser.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: contextual-runtime-evidence
+          path: |
+            contextual-runtime-tests.xml
+            contextual-runtime-dashboard.png

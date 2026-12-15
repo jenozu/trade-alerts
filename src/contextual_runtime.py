@@ -84,6 +84,8 @@ def selected_structural_ids(snapshot):
 
 def contextual_display(snapshot, prefix, view, *, mode, sessions, approved):
     feed = observation_feed(view, snapshot, mode=mode)
+    require(feed["max_completed_age_seconds"] == snapshot["feed"]["max_completed_age_seconds"],
+            "context", "observation and snapshot freshness bounds differ")
     return publish_contextual_levels(snapshot, prefix, market_feed=feed,
         sessions_config=sessions, approved_closures=approved,
         selected_ids=selected_structural_ids(snapshot))
