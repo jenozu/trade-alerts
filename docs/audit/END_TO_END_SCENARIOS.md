@@ -29,3 +29,5 @@ All inputs synthetic or mocked. Full-path acceptance is NOT established merely b
 |25|Optional service failure while runtime active|Source guard and original deterministic adapter failure; no independent concurrent optional-service test yet|PARTIAL|
 
 Update after run 49434601651: #14 actual synthetic Session Review/hindsight + guided replay verified through browser, recorder-to-practice remains blocked F-016; #15/16 actual isolated practice browser/restart passes; #20 actual practice coach and saved review passes, ordinary workspace coach not reached; #21 isolated practice restart passed but normal restart still pending; #19 report heading rendered, net equity assertion failure under unknown cost investigation. #25 independent recorder fault probe committed, pending.
+
+Further independent 49435409678 #19 aggregate mixed trade report arithmetic verified, unknown equity fixture verified. #25 injected recorder publish OSError during actual synthetic engine; valid publications before/after sticky failure, no second recorder attempt. PASS for synthetic fault path; workspace-init failure, concurrent workload and real provider not tested.

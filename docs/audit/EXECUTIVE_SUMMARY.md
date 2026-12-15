@@ -9,3 +9,5 @@
 - Formal deliverables are in docs/audit; grouped 91-unit matrix is partial scope, not exhaustive atomic original requirement coverage. Remaining external reference/permissions and independent tests are explicit. No approval based on counts.
 
 Update: audit-only actual browser run 49434601651 isolated practice including restart passes. Normal workspace passed CSV, Session Review/hindsight and guided replay after explicit fill revision synchronization, then failed equity-chart expectation. Original final-tree CI failure remains open; actual screenshots inspected in bounded top viewport scope. Additional independent finance/optional failure and browser checks pending. No production changes.
+
+Further checkpoint: 61 independent passing probes after mixed financial oracle, unknown-equity fixture and optional recorder fault. Net-equity browser failure consistent with incorrect expected net curve. Repeated audit browser and dependency/security/coverage evidence pending. Original workflow remains failed. Matrix revised for aggregate, practice and optional-fault evidence; release no-go unchanged.

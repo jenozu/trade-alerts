@@ -11,17 +11,17 @@ The 91 grouped requirement units in REQUIREMENTS_MATRIX.md are the denominator; 
 |Data|9|6/9 (66.7%)|4/9 (44.4%)|
 |Integrity|6|4.5/6 (75.0%)|4/6 (66.7%)|
 |Contracts|4|2.5/4 (62.5%)|1.5/4 (37.5%)|
-|Backend|10|6.5/10 (65.0%)|4.5/10 (45.0%)|
-|Finance|10|8.5/10 (85.0%)|7/10 (70.0%)|
+|Backend|10|7/10 (70.0%)|5.5/10 (55.0%)|
+|Finance|10|8.5/10 (85.0%)|7.5/10 (75.0%)|
 |Integration|7|5.5/7 (78.6%)|4/7 (57.1%)|
-|Frontend|8|4/8 (50.0%)|3/8 (37.5%)|
+|Frontend|8|4.5/8 (56.3%)|3.5/8 (43.8%)|
 |Topstep|3|1.5/3 (50.0%)|1.5/3 (50.0%)|
 |Security|5|4/5 (80.0%)|2/5 (40.0%)|
-|Synthetic|3|2/3 (66.7%)|1/3 (33.3%)|
+|Synthetic|3|2/3 (66.7%)|1.5/3 (50.0%)|
 |Windows|2|1.5/2 (75.0%)|1/2 (50.0%)|
 |Live|3|1/3 (33.3%)|0/3 (0.0%)|
 |Testing|3|2/3 (66.7%)|1.5/3 (50.0%)|
-|Total scoped units|91|61/91 (67.0%)|41.5/91 (45.6%)|
+|Total scoped units|91|62/91 (68.1%)|44/91 (48.4%)|
 
 ## Acceptance classification (§31)
 |Capability|Verdict|Reason|
@@ -32,7 +32,7 @@ The 91 grouped requirement units in REQUIREMENTS_MATRIX.md are the denominator; 
 |Local Windows operation|INSUFFICIENT EVIDENCE|72 hosted Windows cases/build pass; personal Windows performance, restart and sleep untested.|
 |Read-only live market observation|BLOCKED|Pinned parser/recovery/freshness failures and local patch unavailable.|
 |Real session recording|BLOCKED|Provider retention permission absent and recording disabled.|
-|Replay and Blind Practice|CONDITIONALLY APPROVED|Known synthetic model only; F-016/017, arbitrary recording and expanded actual browser unresolved.|
+|Replay and Blind Practice|CONDITIONALLY APPROVED|Known synthetic model only; isolated actual browser/restart pass; F-016/017 and arbitrary recording unresolved.|
 |Financial reporting|CONDITIONALLY APPROVED|Bounded synthetic FIFO and unknown cost behavior verified; chronology and scale-out/post-exit gaps. Not certified actual reporting.|
 |Trading Coach|CONDITIONALLY APPROVED|Deterministic synthetic explanations; provenance and excursion gaps; no external AI.|
 |TopstepX drawing synchronization|BLOCKED|Synthetic synchronization only, no actual chart adapter or persistent registry verification.|
