@@ -35,7 +35,8 @@ def test_runtime_session():
             pmh=next((x for x in s["levels"] if x["id"]=="session:pmh"),None),
             provisional=s["provisional_candle"] is not None,
             snr={tf:s["timeframes"][tf]["snr"]["value"] for tf in TIMEFRAMES},
-            processing_seconds=time.perf_counter()-start))
+            processing_seconds=time.perf_counter()-start,
+            contextual_processing_ms=v["display"]["contextual_processing_ms"]))
         return b
     first=step()
     # Continue minute-by-minute across 09:25 and 09:28, and through the open.
@@ -78,7 +79,7 @@ def test_runtime_session():
     if os.environ.get("INTEGRATION_EVIDENCE"):
         Path(os.environ["INTEGRATION_EVIDENCE"]).write_text(json.dumps(evidence,indent=2))
         for e in evidence:
-            print("INTEGRATION_TRACE",json.dumps(dict(as_of=e["as_of"],state=e["state"],scenario_states=[p["state"] if p else None for p in e["scenarios"]],snr=e["snr"],seconds=round(e["processing_seconds"],3))))
+            print("INTEGRATION_TRACE",json.dumps(dict(as_of=e["as_of"],state=e["state"],scenario_states=[p["state"] if p else None for p in e["scenarios"]],snr=e["snr"],seconds=round(e["processing_seconds"],3),contextual_processing_ms=e["contextual_processing_ms"])))
 
 def test_mock_connectivity_rest_authority_and_recovery():
     source=Mock()

@@ -54,7 +54,7 @@ def labels(c):
     return {e["level"]["label"]:e for e in c["entries"] if e["category"]=="levels"}
 
 
-def test_actual_warmup_and_finalization_recording_atomicity(capsys):
+def test_actual_warmup_and_finalization_recording_atomicity():
     class Recorder:
         def __init__(self): self.bundles=[]
         def publish(self,b): self.bundles.append(b)

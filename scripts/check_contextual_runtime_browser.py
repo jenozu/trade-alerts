@@ -64,6 +64,7 @@ try:
         assert "contextual_levels" not in env["bundle"]
         # Four controlled 30s increments from 09:28 to 09:30. Wait for the
         # actual publication on each step rather than sleeping blindly.
+        context_ms=[env["display"]["contextual_processing_ms"]]
         update_ms=[]
         for _ in range(4):
             before=env["bundle"]["snapshot"]["snapshot_id"]
@@ -75,13 +76,14 @@ try:
             }""",arg=before,polling=100,timeout=120000)
             with urlopen(url+"/api/state") as response: env=json.load(response)
             update_ms.append((perf_counter()-start)*1000)
+            context_ms.append(env["display"]["contextual_processing_ms"])
         from playwright.sync_api import expect
         expect(panel.get_by_test_id("context-premarket")).to_contain_text("Completed",timeout=10000)
         expect(panel.get_by_test_id("context-overnight")).to_contain_text("Completed")
         assert page.locator(".legend [data-drawing-id]").evaluate_all("es=>es.map(e=>e.dataset.drawingId)")==ids
         assert page.locator("svg.chart").get_by_text("Entry zone",exact=True).count()==0
         page.screenshot(path="contextual-runtime-dashboard.png",full_page=True)
-        print("CONTEXT_BROWSER_METRICS",json.dumps(dict(initial_ms=initial_ms,update_ms=update_ms)))
+        print("CONTEXT_BROWSER_METRICS",json.dumps(dict(initial_ms=initial_ms,update_ms=update_ms,contextual_processing_ms=context_ms)))
         browser.close()
 finally:
     server.should_exit=True
