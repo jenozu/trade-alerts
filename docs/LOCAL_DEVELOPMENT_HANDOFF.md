@@ -1,4 +1,4 @@
-# Local development handoff: checkpoint 2026-12-14 ~19:15 ET
+# Local development handoff: checkpoint 2026-12-14 ~21:30 ET (PR #36 published)
 
 Read this first in a new session. It is the single resume point. Details are in:
 
@@ -6,6 +6,62 @@ Read this first in a new session. It is the single resume point. Details are in:
 - `docs/LOCAL_WINDOWS_INTEGRATION.md`: Windows integration, component SHAs, Windows fixes, scripts
 - `docs/LIVE_FIRST_ROADMAP.md`, `docs/LIVE_FIRST_INTEGRATION_HANDOFF.md`, `docs/LIVE_FIRST_PROJECTX_HANDOFF.md`, `docs/LIVE_FIRST_SESSION_STORAGE_HANDOFF.md`, `docs/LIVE_FIRST_COMPONENTS.json`
 - Specification: the trade-brain repo, `20-Architecture/LIVE_FIRST_SPEC.md`
+
+## Published: draft PR #36 (2026-12-14)
+
+**PR:** https://github.com/jenozu/trade-alerts/pull/36 (draft, not merged), base
+`feat/live-first-application-integration` (PR #28), head `fix/live-first-windows-market-data-integration`.
+Retarget to `main` once #28 merges. Nothing was merged. The local branch `local/integration-2026-12-14`
+is preserved (never pushed); the publication branch lives in the worktree `..\trade-alerts-pub`.
+
+**Exact ancestry of the publication branch** (`bd8106d` = PR #28 head, which pins #24 SNR `d28d295`,
+#25 dashboard `aa70f8c`, #26 analysis `93843ab` and #27 ProjectX `e71ea49`):
+
+| Publication commit | Local commit | Content |
+|---|---|---|
+| `7e367b2` | `1dbce1c` | Windows fixes, keep last bundle visible, chart scale, PowerShell scripts |
+| `64738e8` | `3645b6c` | Partial quotes and batched trades |
+| `c42fbce` | `6871ce6` | Feed thread, rollover start, warmup display |
+| `3eda25e` | `f3b136f` | Handoff + observation script (local Windows user path replaced by `%USERPROFILE%`) |
+| `d02a176` | `73bffcd` | Display state published beside the recorded bundle |
+| `c552b86` | `7d1123c` | Count-only preview/REST diagnostics |
+| `acd7c6c` | `5979cb4` | Boundary prints complete the closed-minute preview check |
+| `f741a8a` | `e447458` | Stream-start minute excluded from the preview check |
+| (this doc) | (this doc) | Handoff update |
+
+The publication commits are cherry-picks of the local ones; only `3eda25e` differs (the path). The local
+branch additionally contains the merges `989831d` (`origin/main` `ae3ef56`) and `8383680` (journal #30,
+session storage #29), which are not in the PR.
+
+**Why PR #28 and not #34 or `main`.** Every modified source file originates in #28/#27. `origin/main`
+(`8f9b221`) does not contain #28, so a PR to `main` would duplicate ~3,300 lines of #28 and conflict
+(modify/delete) on `main.tsx`, `style.css`, `live_first_runtime.py`. PR #34
+(`feat/live-first-dashboard-features`) is #28 plus 53 commits of another agent's replay/coach/workspace
+work; basing on it would make this PR depend on and carry that unrelated work. #28 is the smallest base
+that contains every dependency, with no duplication.
+
+**Integration with PR #34 (not resolved here; for the coordinating agent).** A dry-run merge of the
+publication branch into `origin/feat/live-first-dashboard-features` (`027108f`, 2026-12-14) conflicts in
+exactly two files; all other files, including `live_first_runtime.py`, `live_projectx.py`,
+`contracts.ts` and `style.css`, auto-merge:
+1. `dashboard/src/main.tsx`: the Chart price-range line (this PR drops far historical levels from the
+   y-scale; #34 adds execution markers to the same expression) and the App nav/render line. Resolution:
+   keep both: compute the range from the near levels as here, and include #34's execution markers.
+   Also keep this PR's `display` merge in the `/api/state` poll.
+2. `src/live_first_app.py`: this PR moves stream draining into a dedicated feed thread and gives the
+   analysis loop detached views under a lock; #34 adds `workspace_directory`/`record_synthetic` arguments
+   and a `recorder.observe()` call in the same worker loop. Resolution: keep the feed thread and lock
+   unchanged, add #34's arguments, and keep `recorder.observe()` exactly once per analysis cycle in the
+   analysis loop, never in the feed thread.
+
+**Final privacy/security review (publication range `bd8106d..f741a8a`, plus this doc):** all diffs and
+commit messages scanned. No `.env` value appears (checked by value; the only match is
+`APP_TIMEZONE`, a timezone name), no tokens/JWTs/keys, no emails in content (commit author email is the
+same one on ~400 existing public commits), no local user paths, no prices, no logs, databases,
+Parquet/CSV, screenshots or PID files. The two `config/live_*.json` files hold a contract id, a start
+time, CME halt windows and an aggregate volume-share note. Owner notes: `LIVE_ROLLOVER_STARTUP.md`
+publishes derived aggregate ProjectX statistics (per-session volume share and minute counts, no prices);
+`7e367b2` has author `Local Integration <local@localhost>`.
 
 ## Objective and architecture
 
@@ -88,6 +144,41 @@ only meaningful after about 60 bars per timeframe (RMA seed decay); see the roll
 5. Live batched trades caused `invalid_event_shape` (`3645b6c`).
 6. The app read one stream event per second, so trades went permanently stale; fixed with a feed thread (`6871ce6`).
 7. Warmup was shown as "disconnected" and hid valid SNR readings; the warmup gate display was added (`6871ce6`).
+8. Display fields inside the published bundle broke the recorder protocol (#29 test); published beside it as `display` (`73bffcd`).
+9. Preview/REST check false differences (`7d1123c`, `5979cb4`, `e447458`); see "Provisional candle investigation".
+
+## Provisional candle investigation (2026-12-14, live sim, MNQH27, counts only)
+
+| Run | preview checks | differences | notes |
+|---|---|---|---|
+| before (19:09 and 20:03 runs) | 7 / 15 | 7 / 14 | close differed in almost every minute |
+| diagnostics only (`7d1123c`) | 10 | 9 | close 9, open/high/low 1 each; 115 of 116 late prints were previous-minute prints delivered after the boundary; adding them reproduced REST in 8 of 9 |
+| after `5979cb4` | 15 | 1 | open only; tie-order 0 |
+| after `e447458` | 13 | 0 | `preview_partial_minutes` = 2 with no reconnect (see limitations) |
+
+Results: `data\reports\live-preview-check-2026-12-14-after-fix.json` and `...-e447458.json`.
+
+**Cause.** REST bars were correct. (1) The final prints of each minute usually arrive a few hundred
+milliseconds after the local minute turns over. They were dropped as late, so the sealed preview missed
+them (mostly the close). (2) The minute in which the stream (re)starts is only partly observed (open missing).
+
+**Fix and safety.** Prints of the previous minute arriving after the boundary are kept only in
+`boundary_trades` and read only by the comparison counters in `reconcile`. They never enter the live
+provisional candle, completed bars, `last_trade`/`last_event`, freshness, SNR, analysis or strategy
+state. Prints for a minute that REST has already finalised are discarded. The partly observed minute is
+not compared. Completed candles stay REST-authoritative, and a changed finalised bar still raises
+`completed_prefix_changed`. No lookahead is possible: nothing published is rewritten, and the counters
+are exposed only in `/api/health` diagnostics.
+
+**Remaining documented limitations (no attempt to force agreement):** prints with the same exchange
+timestamp have no documented sequence, so open/close ties may differ (counted as
+`preview_tie_order_differences`, 0 observed). The live provisional candle of the current minute still
+omits prints still in transit, and the first minute after a (re)connect is partial; both are display
+previews only. `preview_partial_minutes` read 2 with one stream start (generation 1, 0 failures, no
+reconnect): probably the same partial minute counted twice, once by a REST poll that ran before that
+minute's bar was available and again by the next trade. Diagnostic count only (partial minutes are never
+compared); not fixed, by instruction. A one-line fix is to remember the counted minute. About 40% of prints are exact duplicates by (time, price, size, type), so provisional
+volume stays uncertified (`None`).
 
 Source files modified on this branch:
 
@@ -99,28 +190,56 @@ Source files modified on this branch:
 
 ## Test results
 
+- **Re-run on `f3b136f` (2026-12-14 19:15 ET):** full suite **1035 passed, 5 failed** (5 min 57 s;
+  `data\reports\pytest-full-2026-12-14-f3b136f.txt`). Dashboard `npm run build` OK and Playwright
+  **10 / 10 passed** (`data\reports\playwright-dashboard-2026-12-14-f3b136f.txt`).
+  - 4 failures are environmental: `test_isolated_cache_replay.py` (3) and
+    `test_linked_derivation.py::test_old_producer_code_verified_against_git_blob_after_checkout_changes`
+    report "producer blob mismatch" because Git for Windows' *system* config sets
+    `core.autocrlf=true`, which the tests' temporary repositories inherit. With
+    `$env:GIT_CONFIG_NOSYSTEM="1"` both files pass (29 / 29). Not caused by this branch.
+  - **1 real regression from `6871ce6`:** `test_session_storage_integration.py::test_orchestrator_recorder_protocol`
+    (from #29, on `main`, not on the #28 base) asserts recorded bundle == published bundle. The
+    display-only fields (`warmup`, `warmup_snr`, `analysis_gate`, `provider_feed`) are in the
+    published bundle but filtered from recording. **Fixed (uncommitted working tree):** the
+    runtime publishes them as `/api/state` `display` beside the bundle, the recorder receives the
+    whole bundle again, the dashboard merges `display` client-side, and `live_observation.py`
+    reads `display`. New test `test_display_state_is_published_beside_the_recorded_bundle`; the
+    #29 test is unchanged.
+- **After the display fix (2026-12-14, `GIT_CONFIG_NOSYSTEM=1`):** full suite **1041 passed, 0 failed**
+  (5 min 28 s; `data\reports\pytest-full-2026-12-14-display-fix.txt`). Dashboard build OK and
+  Playwright **10 / 10** (`data\reports\playwright-dashboard-2026-12-14-display-fix.txt`). Playwright
+  uses fixtures, so the live `display` merge is checked only by type-check and the runtime test.
 - Full suite (earlier, before the live-feed work): **1033 passed, 0 failed** on Windows.
 - After `6871ce6`: 7 live-first suites (`test_live_projectx`, `test_projectx_client`,
   `test_live_first_runtime`, `test_live_contracts`, `test_signed_snr`, `test_session_storage`,
   `test_live_first_analysis`): **178 passed**. Saved to `data\reports\regression-live-first-2026-12-14.txt`.
-- **Pending:** the full suite has not been re-run since `3645b6c` and `6871ce6`. Dashboard Playwright
-  tests have not been re-run since the UI change. The dashboard builds and type-checks.
-- **Not completed:** the 15-minute sustained live observation was cut off when the Claude app closed, and no result was saved. Re-run it (next task 1).
-- Live counters at 19:09 ET (`data\reports\live-health-2026-12-14-1909.json`, counts only):
-  - 0 failures, generation 1
-  - 5,836 quotes and 11,357 trades
-  - 94 late and 4,780 duplicate trades
-  - preview_checks 7, **preview_differences 7**: provisional and REST final bars differed every time. **Investigate this.**
+- **Final (2026-12-14, `GIT_CONFIG_NOSYSTEM=1`):** local branch `e447458` **1044 passed, 0 failed**
+  (`data\reports\pytest-full-2026-12-14-e447458.txt`); publication branch `f741a8a` **1002 passed, 0 failed**
+  (`...-publication-f741a8a.txt`; fewer tests because #29/#30 are not on the #28 base). Publication
+  dashboard build OK and Playwright **10 / 10** (`data\reports\playwright-dashboard-2026-12-14-publication.txt`;
+  in a new worktree run `python -m dashboard.export_fixtures` first, the fixtures are gitignored).
+- **15-minute sustained live observation (2026-12-14 20:03 ET, `73bffcd`):**
+  `data\reports\live-observation-2026-12-14-2003.json`. 176 samples, 0 blank bundles, 0 feed failures,
+  generation 1, provider feed `connected/fresh` in all 176, gate `warming_up` (4h 5/15) in all 176,
+  16 completed minutes advanced, analysis median 555 ms / p95 703 ms / max 890 ms, `/api/state` median
+  36 ms / max 284 ms, about 47% of one core, working set 131 to 135 MB, 13,565 quotes and 20,458 trades.
+- **Backend-to-browser (20:02 ET):** WARMING UP banner (4h 5/15), provider feed card, NO ANALYSIS,
+  five warmed SNR timeframes "context only", 4h WARMING UP 5/15, no console errors
+  (`data\reports\browser-integration-2026-12-14-2002.txt`). The footer shows the engine-side gated feed
+  reason during warmup, by design.
+- Live counters at 19:09 ET (`data\reports\live-health-2026-12-14-1909.json`): 0 failures, 94 late,
+  4,780 duplicates, preview 7 / 7 differences (see "Provisional candle investigation").
 - Earlier measured: about 0.6 s analysis per update on about 1,440 bars (previously 13–17 s on 14 days of history).
 
 ## Running processes
 
-None. The live app and the observation script stopped when the Claude app closed (checked at the checkpoint).
-The stale PID file data\state\live-first-app.pid may remain; the Start script handles that. To observe again, start the
-live app and run `.\.venv\Scripts\python.exe scripts\live_observation.py 15` (counts and timings only, no prices).
+The live app (sim subscription) was left running for the final preview check and is stopped at the end
+of this session with `Stop-TradeAlerts.ps1`. To observe again, start the live app and run
+`.\.venv\Scripts\python.exe scripts\live_observation.py 15` (counts and timings only, no prices).
+`/api/health` `feed_diagnostics` exposes the preview counters.
 
-- Logs: `data\logs\live-first-app.log` and `.err.log`. Screenshots: `data\reports\dashboard-*.png`.
-  `data/` is gitignored: local only, and it holds no credentials or market data beyond logs.
+- Logs: `data\logs\live-first-app.log` and `.err.log`. `data/` is gitignored and local only.
 
 ## Commands
 
@@ -157,17 +276,20 @@ $env:PYTHONPATH="$PWD;$PWD\src"; .\.venv\Scripts\python.exe -m pytest -q
 
 ## Exact next tasks
 
-1. Retrieve the sustained observation result (path above), or re-run a 15-minute read-only
-   observation that records CPU, memory, API latency, quote and trade counts and connection
-   failures.
-2. Re-run the full pytest suite and the dashboard Playwright tests on `6871ce6`+.
-3. Investigate `preview_differences == preview_checks` (live provisional OHLC against REST final
-   bars). It may be caused by dropped late or duplicate trades, or by REST bar semantics.
-4. Live reconnection test (it has only been unit-tested), e.g. across the 17:00 ET halt.
-5. After Wed Dec 16 15:00 ET, verify that 4h becomes available, that analysis leaves NO ANALYSIS,
-   and that structure, liquidity and scenarios populate. Check the engine's session-coverage gate.
-6. Before Dec 24: review and approve a holiday closures file for Christmas and New Year.
-7. Owner decisions pending: cross-contract continuity (rollover doc), whether to push the fixes
-   to component branches, live data entitlement and retention, and Pine SNR parity references.
-8. Known open items: 2.28 MB polling payload; the recorder is not wired; the journal has no UI;
-   replay, analytics, coach and TopstepX import are awaiting development.
+Immediate scope is now the core assistant only (live MNQ data, multi-timeframe SNR, structure and
+liquidity levels, chart lines, preferred/alternative scenarios, entry/stop/target/invalidation
+references). Do not start other features.
+
+1. Coordinating agent: establish the combined #28 + #36 + #34 integration baseline and resolve the two
+   documented conflicts (`main.tsx`, `live_first_app.py`) as described above.
+2. Live reconnection test (only unit-tested), e.g. across the 17:00 ET halt; check
+   `preview_partial_minutes` increments once per reconnect.
+3. After Wed Dec 16 15:00 ET, verify that 4h becomes available, that analysis leaves NO ANALYSIS,
+   and that structure, liquidity, scenarios and entry/stop/target/invalidation references populate.
+   Check the engine's session-coverage gate.
+4. Before Dec 24: review and approve a holiday closures file for Christmas and New Year.
+5. Owner decisions pending: cross-contract continuity (rollover doc), live data entitlement and
+   retention, Pine SNR parity references (meaningful only after ~60 bars per timeframe).
+6. Windows test environment: 4 tests need `GIT_CONFIG_NOSYSTEM=1` because the Git for Windows system
+   config sets `core.autocrlf=true`.
+7. Known open items: 2.28 MB polling payload; the recorder is not wired to live mode (by design).
