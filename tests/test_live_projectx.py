@@ -338,3 +338,23 @@ def test_naive_rest_timestamp_rejected():
     raw = dict(bar(T), t="2026-12-10T14:30:00")
     with pytest.raises(ValueError):
         s.reconcile([raw], start=T, end=T+MINUTE, received=T+MINUTE)
+
+
+def test_boundary_late_prints_diagnose_preview_difference():
+    # A print of minute T delivered after the local minute turned over is dropped
+    # from the preview; the diagnostics show it explains the REST difference.
+    s = store()
+    for second, p in ((1, 100), (30, 101)):
+        target, args, _ = trade(T + timedelta(seconds=second), p)
+        s.ingest(target, args, T + timedelta(seconds=second, milliseconds=200))
+    target, args, _ = trade(T + timedelta(seconds=59, milliseconds=900), 99)
+    s.ingest(target, args, T + MINUTE + timedelta(milliseconds=300))
+    assert s.late == 1 and s.boundary_late == 1
+    preview = s.provisional(T + timedelta(seconds=59))
+    assert (preview["low"], preview["close"]) == (100, 101)
+    s.reconcile([dict(t=iso(T), o=100, h=101, l=99, c=99, v=3)], start=T, end=T + MINUTE,
+                received=T + MINUTE + timedelta(seconds=2))
+    assert (s.preview_checks, s.preview_differences) == (1, 1)
+    assert s.preview_field_differences == dict(open=0, high=0, low=1, close=1)
+    assert s.preview_differences_explained_by_late == 1
+    assert s.boundary_trades == {} and s.closed_previews == {}

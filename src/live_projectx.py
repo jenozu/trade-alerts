@@ -255,6 +255,12 @@ def candle(instrument, start, received, o, h, l, c, v, completed):
         volume=None if v is None else size(v)), instrument, iso(received))
 
 
+def ohlc(prints):
+    # Exchange time, then arrival order (no documented sequence for ties).
+    prices = [p for _, _, p in sorted(prints, key=lambda x: (x[0], x[1]))]
+    return prices[0], max(prices), min(prices), prices[-1]
+
+
 class CandleStore:
     """REST-authoritative completed candles; trade-only provisional OHLC."""
     def __init__(self, instrument, *, known_closed_gaps=(), max_bars=60000):
@@ -273,11 +279,16 @@ class CandleStore:
         self.duplicates = self.late = self.mismatches = 0
         self.quote_count = self.trade_count = 0
         self.preview_checks = self.preview_differences = 0
+        # Count-only diagnostics for preview/REST differences (no prices exposed).
+        self.boundary_late = self.preview_differences_explained_by_late = 0
+        self.preview_field_differences = dict.fromkeys(("open", "high", "low", "close"), 0)
         self.closed_previews = {}
+        self.boundary_trades = {}
 
     def clear_stream(self):
         self.trades.clear()
         self.closed_previews.clear()
+        self.boundary_trades.clear()
         self.preview_start = None
         self.last_trade = self.last_quote = self.last_event = None
         self.last_trade_time = self.last_quote_time = None
@@ -338,6 +349,13 @@ class CandleStore:
         start = minute(t)
         if start != minute(received):
             self.late += 1
+            if start == minute(received) - MINUTE and start not in self.bars:
+                # A print of the previous minute delivered after the local minute
+                # turned over. Kept aside only to diagnose preview/REST differences.
+                self.boundary_late += 1
+                self.boundary_trades.setdefault(start, []).append((t, received, p))
+                while len(self.boundary_trades) > 60:
+                    del self.boundary_trades[min(self.boundary_trades)]
             return
         if self.preview_start != start:
             self._seal_preview(received)
@@ -363,9 +381,7 @@ class CandleStore:
             return
         if self.preview_start in self.bars or self.preview_start in self.closed_previews:
             return
-        ordered = sorted(self.trades, key=lambda k: (k[0], self.trades[k]))
-        prices = [k[1] for k in ordered]
-        self.closed_previews[self.preview_start] = (prices[0], max(prices), min(prices), prices[-1])
+        self.closed_previews[self.preview_start] = [(k[0], r, k[1]) for k, r in self.trades.items()]
         if len(self.closed_previews) > 60:
             del self.closed_previews[min(self.closed_previews)]
 
@@ -419,11 +435,18 @@ class CandleStore:
         if len(self.bars.keys() | incoming.keys()) > self.max_bars:
             raise FeedError("history_capacity_requires_new_epoch")
         for t, c in incoming.items():
-            preview = self.closed_previews.pop(t, None)
-            if preview is not None:
+            prints = self.closed_previews.pop(t, None)
+            late = self.boundary_trades.pop(t, [])
+            if prints is not None:
                 self.preview_checks += 1
-                if preview != tuple(c[k] for k in ("open", "high", "low", "close")):
+                final = tuple(c[k] for k in ("open", "high", "low", "close"))
+                preview = ohlc(prints)
+                if preview != final:
                     self.preview_differences += 1
+                    for name, a, b in zip(self.preview_field_differences, preview, final):
+                        self.preview_field_differences[name] += a != b
+                    if late and ohlc(prints + late) == final:
+                        self.preview_differences_explained_by_late += 1
             self.bars.setdefault(t, c)
 
     def completed(self, as_of):
@@ -613,6 +636,9 @@ class ConnectionManager:
                     completed_count=len(self.store.bars) if self.store else 0,
                     preview_checks=self.store.preview_checks if self.store else 0,
                     preview_differences=self.store.preview_differences if self.store else 0,
+                    preview_field_differences=dict(self.store.preview_field_differences) if self.store else {},
+                    boundary_late=self.store.boundary_late if self.store else 0,
+                    preview_differences_explained_by_late=self.store.preview_differences_explained_by_late if self.store else 0,
                     quotes=self.store.quote_count if self.store else 0,
                     trades=self.store.trade_count if self.store else 0,
                     late=self.store.late if self.store else 0,
