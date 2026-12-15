@@ -2,7 +2,7 @@
 **NOT APPROVED for live reliance.** Pinned app 027108f2ab62acfc59a7cb6c97bf6b51968882ec; Topstep 0b0accf960764fb65a2fcc126d5a7c1e5c6cc442. This document addresses final scorecard format but remains explicitly provisional; audit does not meet all completion requirements. No numerical estimate of unenumerated original requirements or overall code audit coverage.
 
 ## Measured scope
-The 91 grouped requirement units in REQUIREMENTS_MATRIX.md are the denominator; each gets equal weight, partial/incorrect implementation gets 0.5, missing gets 0; bounded verification credit 0.5 for incomplete component proof, 1 for verified stated scope, 0 for unverified, blocked or incorrect. These are ordinal evidence credits, not probability or time-to-completion. No overall release percentage: gating failures cannot be averaged away. No independent code coverage percentage without a coverage run. Full-original-requirement denominator not yet established; missing atomic decomposition remains explicit.
+The 91 grouped requirement units in REQUIREMENTS_MATRIX.md are the denominator; each gets equal weight, partial/incorrect implementation gets 0.5, missing gets 0; bounded verification credit 0.5 for incomplete component proof, 1 for verified stated scope, 0 for unverified, blocked or incorrect. These are ordinal evidence credits, not probability or time-to-completion. No overall release percentage: gating failures cannot be averaged away. Selected original-test coverage measured separately: 4147/5076 statements and 1120/1714 branches over 19 named Python modules; not entire project. Full-original-requirement denominator not yet established; missing atomic decomposition remains explicit.
 
 |Area|Units|Implementation credit|Verification credit|
 |---|---:|---:|---:|
@@ -14,21 +14,21 @@ The 91 grouped requirement units in REQUIREMENTS_MATRIX.md are the denominator; 
 |Backend|10|7/10 (70.0%)|5.5/10 (55.0%)|
 |Finance|10|8.5/10 (85.0%)|7.5/10 (75.0%)|
 |Integration|7|5.5/7 (78.6%)|4/7 (57.1%)|
-|Frontend|8|4.5/8 (56.3%)|3.5/8 (43.8%)|
+|Frontend|8|6/8 (75.0%)|5/8 (62.5%)|
 |Topstep|3|1.5/3 (50.0%)|1.5/3 (50.0%)|
-|Security|5|4/5 (80.0%)|2/5 (40.0%)|
-|Synthetic|3|2/3 (66.7%)|1.5/3 (50.0%)|
+|Security|5|3.5/5 (70.0%)|3/5 (60.0%)|
+|Synthetic|3|2.5/3 (83.3%)|2.5/3 (83.3%)|
 |Windows|2|1.5/2 (75.0%)|1/2 (50.0%)|
 |Live|3|1/3 (33.3%)|0/3 (0.0%)|
-|Testing|3|2/3 (66.7%)|1.5/3 (50.0%)|
-|Total scoped units|91|62/91 (68.1%)|44/91 (48.4%)|
+|Testing|3|2/3 (66.7%)|2/3 (66.7%)|
+|Total scoped units|91|63.5/91 (69.8%)|48/91 (52.7%)|
 
 ## Acceptance classification (§31)
 |Capability|Verdict|Reason|
 |---|---|---|
 |Individual component development|CONDITIONALLY APPROVED|Bounded synthetic development checks only; F-001–021 remain open, not production acceptance.|
-|Combined application implementation|NOT APPROVED|Strategy/runtime defects, final-tree real browser failure.|
-|Synthetic operation|CONDITIONALLY APPROVED|For offline development and investigating defects, not golden strategy or all-workspace acceptance.|
+|Combined application implementation|NOT APPROVED|Strategy/runtime defects, original final-tree browser harness failure (audit-only rerun passes), dependency gate F-022.|
+|Synthetic operation|CONDITIONALLY APPROVED|For offline development and investigating defects, actual audit browser workflows passed, not golden strategy or live acceptance.|
 |Local Windows operation|INSUFFICIENT EVIDENCE|72 hosted Windows cases/build pass; personal Windows performance, restart and sleep untested.|
 |Read-only live market observation|BLOCKED|Pinned parser/recovery/freshness failures and local patch unavailable.|
 |Real session recording|BLOCKED|Provider retention permission absent and recording disabled.|
@@ -39,4 +39,6 @@ The 91 grouped requirement units in REQUIREMENTS_MATRIX.md are the denominator; 
 |Daily trading assistance|NOT APPROVED|No verified positive full-engine entry sequence, feed correctness, Pine parity or shadow sessions.|
 
 ## Release gates
-All high-severity findings remedied or expressly scoped out with owner approval; actual four-direction candle-derived positives and failed paths; exact provider contract/receipt behavior and rollover; matching original Pine; full exact-head and actual-browser CI; Windows local benchmark and restart; independent historical/privacy/financial acceptance; documented retention and P01 permission. Separate synthetic-only acceptance from live. Do not let aggregate credits override gates.
+All high-severity findings remedied or expressly scoped out with owner approval; actual four-direction candle-derived positives and failed paths; exact provider contract/receipt behavior and rollover; matching original Pine; original exact-head harness corrected and re-run; audit actual-browser passed; Windows local benchmark and restart; independent historical/privacy/financial acceptance; documented retention and P01 permission. Separate synthetic-only acceptance from live. Do not let aggregate credits override gates.
+
+Final observed checkpoint: dependency advisory gate F-022 and usability F-023 open. 61 independent probes, 380 distinct selected original cases, 231 overlapping coverage rerun, 1100 original full CI, both actual audit browser jobs passed. NO-GO remains.

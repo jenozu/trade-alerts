@@ -24,3 +24,5 @@ Severity per audit §24, not remediation order. All open. F-021 is verification 
 |F-020|P2|High static missing feature|Fix or owner scope decision|
 |F-021|P1|High actual CI failure; root cause unproven|Yes|
 Totals: P0 0, P1 16, P2 5, P3 0 (21 numbered items including verification blocker). S-001/S-003/S-004/S-006 confirmed bounded interface observations, downstream impact unproven; S-007 static privacy concern. S-002 superseded by F-008; S-005 promoted to F-017. E-001–003 external owner observations, not independent facts. No release approval.
+
+Later checkpoint: F-021 remains P1 original CI/test verification gate, independent browser both jobs now pass; no proven product CSV defect. F-022 P1 dependency scanner matches (release review, no exploit shown), F-023 P2 observed dense synthetic chart/unrounded R display. Current totals P0 0, P1 17, P2 6, P3 0: 23 numbered items, including verification and dependency gates. All open; no P0 incident established.
