@@ -15,3 +15,21 @@ test('healthy fixture, six timeframes, mode, chart controls, export and screensh
 for(const [id,state,blocked] of [['stale_snapshot','NO ANALYSIS',true],['disconnected_snapshot','NO ANALYSIS',true],['no_analysis','NO ANALYSIS',true],['failed_retest','INVALIDATED',true],['ready','READY',false],['provisional_snapshot','READY',false],['weakening_momentum','WATCH',false],['neutral_chop','WAIT',true]] as const){
  test(id,async({page})=>{await page.goto('/');await page.getByLabel('Fixture case').selectOption(id);await expect(page.getByRole('heading',{name:state,exact:true})).toBeVisible();const button=page.getByRole('button',{name:'Export synthetic levels'});if(blocked)await expect(button).toBeDisabled();else await expect(button).toBeEnabled();if(id==='provisional_snapshot')await expect(page.getByText('Provisional',{exact:true})).toBeVisible();if(id==='weakening_momentum')await expect(page.getByText('weakening momentum · completed')).toBeVisible();if(['stale_snapshot','ready','failed_retest'].includes(id))await page.screenshot({path:'screenshots/'+id+'.png',fullPage:true});});
 }
+
+test('retained publication during recalculation is context only',async({page})=>{
+ const response=await page.request.get('/fixtures/bullish_continuation.json');
+ expect(response.ok()).toBeTruthy();
+ const bundle=await response.json();
+ let status='ready';
+ await page.route('**/api/state',route=>route.fulfill({json:{mode:'synthetic',status,bundle}}));
+ await page.goto('/?runtime=1');
+ await expect(page.getByRole('heading',{name:'ENTRY VALID',exact:true})).toBeVisible();
+ status='updating';
+ await expect(page.getByText('UPDATING · Engine is recalculating',{exact:false})).toBeVisible();
+ await expect(page.getByRole('heading',{name:'NO ANALYSIS',exact:true})).toBeVisible();
+ await expect(page.getByRole('img',{name:'Interactive MNQ candlestick chart'})).toBeVisible();
+ await expect(page.locator('svg.chart').getByText('Entry zone',{exact:true})).toHaveCount(0);
+ await expect(page.getByRole('heading',{name:'ENTRY VALID',exact:true})).toHaveCount(0);
+ status='ready';
+ await expect(page.getByRole('heading',{name:'ENTRY VALID',exact:true})).toBeVisible();
+});
