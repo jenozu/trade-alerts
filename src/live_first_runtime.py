@@ -33,7 +33,6 @@ def bucket(start, minutes):
 # Completed bars a timeframe needs before its first signed SNR value: Wilder ATR
 # seeds on PERIOD true ranges and the momentum compares close[0] with close[PERIOD].
 SNR_REQUIRED_BARS = SNR_PERIOD + 1
-RECORDED_BUNDLE_KEYS = ("snapshot","candles","provisional_snr","snr_alignment","processing_ms")
 
 def readiness(completed_snr, frames, feed, ready):
     """Per-timeframe warmup status for display. Readings are the validated
@@ -233,17 +232,19 @@ class Orchestrator:
                 if final:
                     bundle=dict(snapshot=s,candles={k:v[-240:]+([previews[k]] if previews[k] else [])
                         for k,v in frames.items()},provisional_snr=snr["provisional"],snr_alignment=snr["alignment"] if s["feed"]["freshness"]=="fresh" else None,
-                        processing_ms=(monotonic()-started)*1000,
-                        **readiness(snr["completed"],frames,feed,ready))
+                        processing_ms=(monotonic()-started)*1000)
+                    # Warmup/gate/provider-feed state is display-only. It is published
+                    # beside the bundle, never inside it, so the published bundle is
+                    # exactly the recorded bundle (session storage protocol).
+                    display=readiness(snr["completed"],frames,feed,ready)
                     if self.mode=="live":
                         deadline=view.get("provider_expires_utc")
                         if deadline is None or datetime.now(UTC)>=stamp(deadline):
                             self.block("trade_receipt_expired"); return
                     status="ready" if ready and s["feed"]["freshness"]=="fresh" else "warming_up_or_degraded"
-                    self.publication.set(dict(mode=self.mode,status=status,bundle=bundle,
+                    self.publication.set(dict(mode=self.mode,status=status,bundle=bundle,display=display,
                         provider_expires_utc=view.get("provider_expires_utc") if self.mode=="live" else None))
-                    # Warmup/gate fields are display-only and outside the recorded bundle contract.
-                    if self.recorder: self.recorder.publish(deepcopy({k:v for k,v in bundle.items() if k in RECORDED_BUNDLE_KEYS}))
+                    if self.recorder: self.recorder.publish(deepcopy(bundle))
             self.prefix=list(rows); self.last_preview=deepcopy(preview)
         except Exception as exc:
             # Do not expose provider exceptions, raw events, or stale signals.

@@ -25,8 +25,9 @@ while time.time() < end:
     b = v.get("bundle")
     if not b: blanks += 1
     else:
-        gates[b.get("analysis_gate", {}).get("state")] += 1
-        pf = b.get("provider_feed") or {}
+        disp = v.get("display") or {}
+        gates[(disp.get("analysis_gate") or {}).get("state")] += 1
+        pf = disp.get("provider_feed") or {}
         fresh[f"{pf.get('connection')}/{pf.get('freshness')}"] += 1
         ms.append(b.get("processing_ms", 0))
         s = b["snapshot"]; c = s["last_completed_candle"]; p = s["provisional_candle"]

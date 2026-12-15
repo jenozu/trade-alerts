@@ -186,3 +186,23 @@ def test_shipped_closures_are_scheduled_cme_halts_only():
         a,b=(datetime.fromisoformat(x).astimezone(et) for x in (a,b))
         assert (a.hour,a.minute,b.hour,b.minute)==(17,0,18,0)
         assert (a.date()==b.date() and a.weekday()<=3) or (a.weekday()==4 and b.weekday()==6 and (b-a).days==2)
+
+def test_display_state_is_published_beside_the_recorded_bundle():
+    """Warmup/gate/provider-feed state is display-only: it is published as a sibling
+    of the bundle, so the published bundle stays exactly the recorded bundle."""
+    class Recorder:
+        def __init__(self): self.published=[]
+        def publish(self,bundle): self.published.append(bundle)
+        def close(self): pass
+    source=Synthetic(); recorder=Recorder()
+    runtime=Orchestrator(approved_gaps=source.gaps,recorder=recorder,publication=Publication(lease_seconds=600))
+    try:
+        source.step(); runtime.consume(source.view())
+        state=runtime.publication.get()
+        assert state["bundle"],(state,runtime.last_error)
+        display_keys={"warmup","warmup_snr","analysis_gate","provider_feed"}
+        assert set(state["display"])==display_keys
+        assert not display_keys & set(state["bundle"])
+        assert recorder.published[-1]==state["bundle"]
+    finally:
+        runtime.close(); source.close()
