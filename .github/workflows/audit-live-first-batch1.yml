@@ -3,7 +3,7 @@ on:
   push:
     branches: [audit/live-first-v1.3]
     paths:
-      - 'tests/audit/**'
+      - 'tests/audit/test_batch1_independent.py'
       - '.github/workflows/audit-live-first-batch1.yml'
 permissions:
   contents: read
