@@ -14,3 +14,5 @@ No production modification performed. Priorities below are ordering, not finding
 |10|All|Re-run exact combined head independent + original CI, 25 scenarios, Windows local, shadow review; only owner-approved scopes may merge.|
 
 Additional tasks: F-022 review Starlette/Vite/Playwright advisory applicability, compatible patched versions and lockfile/constraints, exact-head regression/Windows/browser. F-023 display-only overlay density and rounded readable metric presentation with exact details preserved; prioritize user acceptance at open, no math or strategy modification. F-021 now test harness remediation: original CI failed but audit-only stronger synchronization and exact unknown-fee oracle both complete browser flows; update original test in authorized remediation, preserve behavior assertions.
+
+Final F-024 raw unmapped CSV field retention independently reproduced; supersedes S-007, assign W04/W06 before actual CSV use, gate V-024. See final REMEDIATION_MASTER_PLAN and branch coordination; not new separate agent.

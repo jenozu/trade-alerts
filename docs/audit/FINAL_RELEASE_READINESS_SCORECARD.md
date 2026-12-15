@@ -1,5 +1,5 @@
-# Release-readiness scorecard — interim evidence, NOT final approval
-**NOT APPROVED for live reliance.** Pinned app 027108f2ab62acfc59a7cb6c97bf6b51968882ec; Topstep 0b0accf960764fb65a2fcc126d5a7c1e5c6cc442. This document addresses final scorecard format but remains explicitly provisional; audit does not meet all completion requirements. No numerical estimate of unenumerated original requirements or overall code audit coverage.
+# Final audit handoff — release-readiness scorecard (NOT production approval)
+**NOT APPROVED for live reliance.** Pinned app 027108f2ab62acfc59a7cb6c97bf6b51968882ec; Topstep 0b0accf960764fb65a2fcc126d5a7c1e5c6cc442. Final evidence baseline for coordinated remediation. External acceptance and some comprehensive independent verification remain incomplete; handoff is complete without representing release acceptance. No numerical estimate of unenumerated original requirements or overall code audit coverage.
 
 ## Measured scope
 The 91 grouped requirement units in REQUIREMENTS_MATRIX.md are the denominator; each gets equal weight, partial/incorrect implementation gets 0.5, missing gets 0; bounded verification credit 0.5 for incomplete component proof, 1 for verified stated scope, 0 for unverified, blocked or incorrect. These are ordinal evidence credits, not probability or time-to-completion. No overall release percentage: gating failures cannot be averaged away. Selected original-test coverage measured separately: 4147/5076 statements and 1120/1714 branches over 19 named Python modules; not entire project. Full-original-requirement denominator not yet established; missing atomic decomposition remains explicit.
@@ -26,7 +26,7 @@ The 91 grouped requirement units in REQUIREMENTS_MATRIX.md are the denominator; 
 ## Acceptance classification (§31)
 |Capability|Verdict|Reason|
 |---|---|---|
-|Individual component development|CONDITIONALLY APPROVED|Bounded synthetic development checks only; F-001–021 remain open, not production acceptance.|
+|Individual component development|CONDITIONALLY APPROVED|Bounded synthetic development checks only; F-001–024 remain open, not production acceptance.|
 |Combined application implementation|NOT APPROVED|Strategy/runtime defects, original final-tree browser harness failure (audit-only rerun passes), dependency gate F-022.|
 |Synthetic operation|CONDITIONALLY APPROVED|For offline development and investigating defects, actual audit browser workflows passed, not golden strategy or live acceptance.|
 |Local Windows operation|INSUFFICIENT EVIDENCE|72 hosted Windows cases/build pass; personal Windows performance, restart and sleep untested.|
@@ -42,3 +42,6 @@ The 91 grouped requirement units in REQUIREMENTS_MATRIX.md are the denominator; 
 All high-severity findings remedied or expressly scoped out with owner approval; actual four-direction candle-derived positives and failed paths; exact provider contract/receipt behavior and rollover; matching original Pine; original exact-head harness corrected and re-run; audit actual-browser passed; Windows local benchmark and restart; independent historical/privacy/financial acceptance; documented retention and P01 permission. Separate synthetic-only acceptance from live. Do not let aggregate credits override gates.
 
 Final observed checkpoint: dependency advisory gate F-022 and usability F-023 open. 61 independent probes, 380 distinct selected original cases, 231 overlapping coverage rerun, 1100 original full CI, both actual audit browser jobs passed. NO-GO remains.
+
+## Final audit baseline disposition
+64 distinct independent passing probes including final boundary run 49438188737. 24 numbered open findings (17 P1,7 P2,0 P0/P3). F-024 local CSV privacy; F-021 original harness still failed although audit-only actual workflows/restart pass. Scores remain 63.5/91 and 48/91: new probes strengthen already credited partial/bounded rows; no arbitrary additional credit. Supplemental direct-source clause traceability is separate (overlapping, not a second denominator). No whole-repository audit-coverage percentage can be measured from incomplete file inventory and review granularity. Measured 19-module statements/branches 81.7%/65.3% are test coverage, not audit coverage. Overall release gate: NO-GO (not a percentage/probability). Final handoff accepted as input to future authorized remediation; do not delay it solely for Pine, CSV, P01, Windows/live or permission evidence. W01 is reserved until Claude publication review; external requirements remain BLOCKED; all 25 end-to-end cases must be independently retested on remediation candidate.
