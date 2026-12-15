@@ -7,3 +7,5 @@ Add independent aggregate mixed winning/losing/breakeven/open/unknown cost oracl
 
 ## Additional independent aggregate oracle verified
 Run 49435409678: closed gross +40,-20,0; closed net +38,-22,-2; open partial +10 gross/+8 net. All 4 trades included appropriately: 3 closed,1 open; gross total $30, net $22; gross PF 2, net PF 38/24; gross win rate 1/3, gross expectancy 20/3, realized net equity 38→16→14→22 and max drawdown 24. Fixture-equivalent browser report gross $34 and gross equity [20,34], net and both cumulative net points/drawdown unavailable because unknown costs at first simultaneous exit. This supports correct omission of net curve, not error. Original browser harness still failed. Scale-out excursion, chronology and provenance findings remain open.
+
+Final privacy probe F-024 shows generic CSV raw unmapped column survives local preview/import/detail/reopen. This is a privacy-minimization finding, not a demonstrated monetary error. Preserve required fill identifiers/digests and actual financial values when minimizing; genuine Topstep format remains owner-supplied only.

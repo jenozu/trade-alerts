@@ -119,3 +119,15 @@ PR24 vs PR34 identical signed_snr.py blob 82378d5cdab43957774f3676256b31fe93f3ed
 |.github/workflows/verify-dashboard-workspace.yml, .gitignore, .env.example (keys only)|full workflow/ignore and env name inventory|Windows and Linux checks; private artifacts ignored; legacy env keys present; no secrets retrieved|
 |docs/LIVE_FIRST_COMPONENTS.json, docs/LIVE_FIRST_DASHBOARD_FEATURE_DEPENDENCIES.json, integration/dashboard handoffs|full relevant provenance and startup sections|actual GitHub compare ancestry verified, local patch unavailable|
 |src/live_first_app.py, src/live_first_runtime.py, src/dashboard_workspace.py SyntheticRecorder/install_workspace|re-reviewed worker/lifecycle/guard|loopback, fail-closed optional store, sticky failure, shared lock/contention risk; operational probe pending|
+
+## Final handoff additional source inspection / evidence
+|Repo/ref/path|Functions or section|Req/test and result|
+|---|---|---|
+|trade-alerts 027108f2ab62acfc59a7cb6c97bf6b51968882ec src/journal_csv.py|_prepare (31–84), preview/import (128–143)|FIN-04 SEC-03; F-024 independently reproduced raw field in preview and persisted data|
+|same src/trading_journal.py|fill_data, provenance on fill/correction|F-024 preservation; F-017 existing correction boundary|
+|same src/dashboard_workspace.py|create_trade, fills, csv_options/key, preview/import (590–690)|F-024 preview-token and local GET/import propagation; no external transfer|
+|same src/dashboard_practice.py|Command, IsolatedPractice.history/project/command, create_practice_app middleware|HIST-06 REP-02 SEC-01; multi-client alternate TF/seek/exposure/stale attempt and origin/body guards tested 49438188737|
+|same src/live_first_app.py|TrustedHostMiddleware, /api/state|Actual synthetic TestClient no-lifespan host/no-store probe passes|
+|same config/sessions.yaml, config/strategy.yaml:310–390|exact legacy session, displacement, structure, room, scoring defaults|D05–07/12/18 source candidates, not approved new live rules|
+|same docs/LIVE_FIRST_SIGNED_SNR.md, LIVE_FIRST_DATA_CONTRACTS.md, LIVE_FIRST_ROADMAP.md, HISTORICAL_INSTRUMENT_AUDIT.md|reference/contract/roadmap and archived provenance limits|Master/coach/contract decisions reconfirmed; no actual old data downloaded or experiments run|
+|trade-brain 5144e843... master + coach; trading a660e241... docs/strategy.md,risk-management.md,daily-workflow.md,tradingview.md|full documents re-opened|D01–27 source reconciliation|

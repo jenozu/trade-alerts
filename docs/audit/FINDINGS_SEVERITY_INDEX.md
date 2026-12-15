@@ -26,3 +26,5 @@ Severity per audit §24, not remediation order. All open. F-021 is verification 
 Totals: P0 0, P1 16, P2 5, P3 0 (21 numbered items including verification blocker). S-001/S-003/S-004/S-006 confirmed bounded interface observations, downstream impact unproven; S-007 static privacy concern. S-002 superseded by F-008; S-005 promoted to F-017. E-001–003 external owner observations, not independent facts. No release approval.
 
 Later checkpoint: F-021 remains P1 original CI/test verification gate, independent browser both jobs now pass; no proven product CSV defect. F-022 P1 dependency scanner matches (release review, no exploit shown), F-023 P2 observed dense synthetic chart/unrounded R display. Current totals P0 0, P1 17, P2 6, P3 0: 23 numbered items, including verification and dependency gates. All open; no P0 incident established.
+
+Final handoff update: F-024 P2 independently reproduced local raw CSV retention, promoted from S-007; no real private data or external leak shown. **Current totals P0 0 / P1 17 / P2 7 / P3 0 = 24 numbered open findings.** S-007 superseded by F-024. S-001/003/004/006 remain bounded interface risk observations. No finding closed.
