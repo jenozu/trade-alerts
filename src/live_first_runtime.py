@@ -184,6 +184,10 @@ class Orchestrator:
             diagnostic_only=diagnostic_only_feed(feed)
             if (feed["freshness"]!="fresh" or feed["connection"]!="connected") and not diagnostic_only:
                 self.block(feed.get("reason") or "feed_unhealthy"); return
+            if self.mode=="live":
+                deadline=view.get("provider_expires_utc")
+                if deadline is None or datetime.now(UTC)>=stamp(deadline):
+                    self.block("trade_receipt_expired"); return
             if self.last_cutoff is not None and cutoff<=self.last_cutoff:
                 return
             # On recovery, retain immutable history but do not advance a stale

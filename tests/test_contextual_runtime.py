@@ -238,3 +238,37 @@ def test_provider_health_rebased_without_promoting_or_inventing_receipts():
     assert observation_feed(v,s,mode="live")["freshness"]=="degraded"
     v["feed"]=dict(f,completed_age_seconds=999)
     with pytest.raises(ValueError): observation_feed(v,s,mode="live")
+
+
+def test_mock_projectx_warmup_and_live_api_expiry(monkeypatch):
+    """Exact provider-shaped identity and feed, entirely offline."""
+    from fastapi.testclient import TestClient
+    from src import live_first_app
+    source=short_source()
+    source.step()
+    v=source.view()
+    v["feed"]=observation_feed(v,dict(as_of_utc=v["as_of_utc"],instrument=v["instrument"],
+                                   last_completed_candle=v["completed"][-1]),mode="synthetic")
+    inst=dict(v["instrument"],contract_id="CON.F.US.MNQ.Z26",rollover_id="mock-Z26",
+              data_source="projectx_history",metadata_verified=True)
+    v["instrument"]=inst
+    for b in v["completed"]+([v["provisional"]] if v["provisional"] else []):
+        b["instrument"]=deepcopy(inst)
+    runtime=Orchestrator("mock",approved_gaps=source.gaps)
+    runtime.consume(v)
+    env,s,c=state(runtime)
+    assert c["fresh"] and c["instrument"]==inst and len(labels(c))==8
+    assert s["setup_state"]=="NO ANALYSIS"
+    assert env["display"]["warmup_snr"]["4h"]["availability"]=="warmup"
+    # No lifespan means no worker/provider connection. Exercise the real API
+    # expiry guard using only the already generated offline envelope.
+    p=Publication(lease_seconds=600)
+    p.set(dict(env,mode="live",provider_expires_utc=v["as_of_utc"]))
+    monkeypatch.setattr(live_first_app,"Publication",lambda:p)
+    client=TestClient(live_first_app.create_app("live",subscription="sim"))
+    expired=client.get("/api/state")
+    assert expired.status_code==200
+    assert expired.json()["status"]=="completed_bar_expired"
+    assert expired.json()["bundle"] is None and "display" not in expired.json()
+    assert expired.headers["cache-control"]=="no-store"
+    runtime.close()

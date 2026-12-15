@@ -1,6 +1,6 @@
 """Actual loopback backend + React, real orchestrator, synthetic source only."""
 from threading import Thread, Event
-from time import perf_counter
+from time import perf_counter, sleep
 from urllib.request import urlopen
 import json
 import uvicorn
@@ -28,6 +28,14 @@ thread=Thread(target=server.run,daemon=True)
 thread.start()
 url="http://127.0.0.1:8767"
 try:
+    deadline=perf_counter()+30
+    while True:
+        try:
+            with urlopen(url+"/api/health",timeout=1) as response:
+                if response.status==200: break
+        except OSError:
+            if perf_counter()>=deadline: raise
+            sleep(.05)
     with sync_playwright() as p:
         browser=p.chromium.launch()
         page=browser.new_page()
@@ -64,7 +72,7 @@ try:
             page.wait_for_function("""async id=>{
               const r=await fetch('/api/state',{cache:'no-store'});const e=await r.json();
               return e.bundle&&e.bundle.snapshot.snapshot_id!==id&&e.status!=='updating';
-            }""",arg=before,timeout=120000)
+            }""",arg=before,polling=100,timeout=120000)
             with urlopen(url+"/api/state") as response: env=json.load(response)
             update_ms.append((perf_counter()-start)*1000)
         from playwright.sync_api import expect
