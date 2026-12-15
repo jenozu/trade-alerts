@@ -91,3 +91,22 @@ PR24 vs PR34 identical signed_snr.py blob 82378d5cdab43957774f3676256b31fe93f3ed
 |tests/test_coach_replay.py|1–115 (full if shorter)|B4|explicit reveal, ambiguity, unverified manual fill guard; correction case missing|
 |tests/test_performance_analytics.py|1–115|B3/4|equity, partial exits, unknown fees, cutoff and plans; remainder pending|
 |trade-brain 5144e84397756e56b7293ab0cb454ef09edaf6df / 20-Architecture/Trading Coach and Session Review.md|full|B3/4|original requirements for capture, no provider storage without permission, actual fills, scale-out excursions, separate hindsight, educational evidence|
+
+
+## Batch 5/6 and remaining 3/4 inspection
+|Path|Inspected scope|Result / limitation|
+|---|---|---|
+|src/session_storage.py|364–420 snapshot append|atomic snapshot+event, exact digest, revisions latest cutoff, idempotence|
+|src/performance_analytics.py|326–376 execution summary, behavior|coverage-aware rates, descriptive same-setup reentry, no causal inference|
+|src/coach_education.py|full|cutoff/completed evidence, recorded vs reconstructed labels, exact constrained catalog; original tests pending|
+|src/dashboard_workspace.py|full 1–825|private store, typed projections, user-confirmed journal writes/revision checks, category gates, preview token, request budgets, no-store, same-origin POST; local trust boundary only|
+|src/dashboard_practice.py|71–237 + earlier route review|synthetic isolated mode, explicit reveal/hindsight, no ordinary workspace access|
+|src/dashboard_projections.py|full|typed envelopes; raw engine snapshots retained; no frontend financial calculation|
+|dashboard/src/contracts.ts|full|strict SNR thresholds, partial receipt checks, F-019|
+|dashboard/src/main.tsx|full relevant chart, overlays, polling, scenario cards, export|F-018/020; stale feed gate; export disabled integrated mode|
+|dashboard/src/workspace.tsx|first 18k chars: typed helpers, historical projection, journal editor and CSV, preferences start|actual vs replay UI/category guards, explicit confirmations, unknown display; remaining modules not fully read|
+|dashboard/src/practice.tsx|full|isolated explicit commands, cursor/reveal, read-only controls|
+|dashboard/export_fixtures.py, package.json, playwright.config.ts, tests/dashboard.spec.ts|fixture generation, scripts, config and existing test review|manual fixtures not engine parity; independent browser tests pending|
+|Topstep PR1 0b0accf: diagnostic/manifest.json, probe.js, popup.js, security doc|full relevant read-only diagnostic and permissions|only scripting/Topstep hosts; bounded type checks incomplete S-006; original written approval absent, P01 actual compatibility unknown|
+|Topstep PR1 0b0accf: live_first/export.py, sync.js, dependencies.json|full|synthetic exact identity, stale/invalidation checks, private owned drawings, no real chart adapter. Existing CI logs verified separately|
+|Original regression test inventory|32 test files scanned for fixture/mock/dependency/IO boundaries; selected synthetic tests scheduled|not all assertions substantively inspected or executed; no entire-suite coverage claim|

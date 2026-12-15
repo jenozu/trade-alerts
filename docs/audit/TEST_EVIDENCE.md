@@ -27,3 +27,8 @@ Pinned production 027108f2ab62acfc59a7cb6c97bf6b51968882ec. Run 49424530384 job 
 
 ## Batch 3/4 independent suite (pending)
 New tests/audit/test_storage_replay_independent.py: independent Decimal FIFO mirrored sign, fees unknown, explicit causal revision, clean restart gap reproduction, stop-time inconsistency, scale-out excursion limitation, single-trade bounded excursion arithmetic, replay late publication blocker, blind/explicit reveal, simulator correction provenance probe. All synthetic, tmp_path database; test fixtures only. Results pending CI.
+
+## Batch 3/4 verified
+Actual run 49427786906 job 152144631266, exact PR34 checkout, 11 passed in 0.40s, zero warnings. Independent FIFO long/short $44 gross, $7 fees/commission, $37 net, $120 planned/$128 actual opening risk, peak 3 and flat final. Unknown fee stays unknown; old snapshot visible before revision. F-013, F-014, F-016 and S-005 reproduced, F-015 unsupported scale-out excursion verified; single-position MFE 8–30 and MAE 3–20 points under explicit OHLC bounds. Blind reveal and terminal hindsight guard pass. 47 distinct independent tests verified cumulative (33+3+11). No fixes verified.
+Topstep existing CI (not independently authored): run 49390788017 job 152014105097, exact 0b0accf960764fb65a2fcc126d5a7c1e5c6cc442, 37 Node tests passed, 7 Python tests passed, mock browser fixture passed. No actual platform compatibility or authorization inferred.
+New dashboard and Topstep independent tests and selected original regression workflow committed; results pending actual logs. Dashboard fixture mutation intentionally tests consumer boundary, not live data. Original regression tests remain separate from independent probes. No provider calls, retention, strategy edits, or real chart use.
