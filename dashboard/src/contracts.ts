@@ -10,7 +10,12 @@ export type Reading={value:number|null;direction:string|null;slope:number|null;c
 export type Scenario={id:string;direction:string;family:string;state:State;htf_context:string;ltf_momentum:string;entry_zone:Zone|null;stop_loss:number|null;targets:Level[];risk_distance_points:number|null;risk_warnings:string[];invalidation_conditions:string[];confirmations:{id:string;description:string;status:string;evidence_id:string|null}[]};
 export type Evidence={id:string;kind:string;description:string;completed:boolean;available_at_utc:string};
 export type Snapshot={contract_type:'mnq-live';schema_version:'1.0.0';snapshot_id:string;sequence:number;as_of_utc:string;analysis_at_utc:string;session_et:{timestamp:string;phase:string};instrument:Instrument;feed:{connection:string;freshness:string;age_seconds:number|null;completed_age_seconds:number|null;max_completed_age_seconds:number;reason:string|null};last_completed_candle:Candle|null;provisional_candle:Candle|null;timeframes:Record<TF,{snr:Reading}>;htf_context:string|null;ltf_momentum:string|null;alignment:string|null;levels:Level[]|null;liquidity:Level[]|null;fair_value_gaps:Level[]|null;preferred_scenario:Scenario|null;alternative_scenario:Scenario|null;setup_state:State;observations:Evidence[];warnings:string[];provenance:{analysis_origin:string;dataset_id:string};drawings:unknown[]};
-export type Bundle={snapshot:Snapshot;candles:Record<TF,Candle[]>;provisional_snr?:Partial<Record<TF,Reading|null>>;snr_alignment?:string|null;processing_ms?:number};
+export type Bundle={snapshot:Snapshot;candles:Record<TF,Candle[]>;provisional_snr?:Partial<Record<TF,Reading|null>>;snr_alignment?:string|null;processing_ms?:number;
+ // Display-only runtime warmup status: published as /api/state "display" beside the bundle
+ // (never recorded, not part of the snapshot contract) and merged here client-side.
+ warmup?:Record<TF,{availability:string;completed_bars:number;required_bars:number}>;warmup_snr?:Record<TF,Reading>;
+ analysis_gate?:{state:'ready'|'warming_up'|'feed_unhealthy';not_ready:TF[]};
+ provider_feed?:{connection:string;freshness:string;age_seconds:number|null;completed_age_seconds:number|null;reason:string|null;warnings:string[]}};
 export const signed=(v:number|null)=>v===null?'—':(v>0?'+':'')+v.toFixed(2);
 export const direction=(v:number|null)=>v===null?'unavailable':v>1.25?'bullish':v< -1.25?'bearish':'neutral';
 export const price=(v:number|null)=>v===null?'—':v.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -25,6 +30,8 @@ export function readBundle(b:Bundle, mode='fixture'):Bundle {
  for(const tf of frames){
   const bars=b.candles[tf]; const reading=s.timeframes[tf].snr;
   if(reading.value!==null&&(!Number.isFinite(reading.value)||reading.direction!==direction(reading.value)))throw Error('Inconsistent SNR');
+  const w=b.warmup_snr?.[tf];
+  if(w&&(w.value!==null&&(!Number.isFinite(w.value)||w.direction!==direction(w.value))||(w.available_at_utc!==null&&Date.parse(w.available_at_utc)>cutoff)))throw Error('Inconsistent warmup SNR');
   let prev=-Infinity;
   for(const c of bars){const t=Date.parse(c.open_utc);if(c.instrument.contract_id!==s.instrument.contract_id||c.instrument.rollover_id!==s.instrument.rollover_id||c.instrument.symbol!=='MNQ'||(mode==='fixture'||mode==='synthetic'?c.instrument.data_source!=='synthetic':!c.instrument.data_source.startsWith('projectx_'))||c.timeframe!==tf||!Number.isFinite(t)||t<=prev||Date.parse(c.available_at_utc)>cutoff||Date.parse(c.received_at_utc)>cutoff||(c.completed&&Date.parse(c.close_utc)>cutoff))throw Error('Invalid candle boundary');prev=t;}
  }

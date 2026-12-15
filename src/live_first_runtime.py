@@ -12,7 +12,7 @@ from src.live_contracts import (TIMEFRAMES, utc, validate_candle_series,
     validate_candle, validate_instrument, validate_snapshot, same_metadata,
     source_namespace, canonical_bytes)
 from src.live_first_analysis import ContinuousAnalysis
-from src.signed_snr import build_multitimeframe_signed_snr
+from src.signed_snr import build_multitimeframe_signed_snr, PERIOD as SNR_PERIOD
 from structure import load_strategy_config
 from sessions import load_sessions_config
 
@@ -29,6 +29,27 @@ def stamp(value):
 
 def bucket(start, minutes):
     return datetime.fromtimestamp(int(start.timestamp()) // (minutes*60) * minutes*60, UTC)
+
+# Completed bars a timeframe needs before its first signed SNR value: Wilder ATR
+# seeds on PERIOD true ranges and the momentum compares close[0] with close[PERIOD].
+SNR_REQUIRED_BARS = SNR_PERIOD + 1
+
+def readiness(completed_snr, frames, feed, ready):
+    """Per-timeframe warmup status for display. Readings are the validated
+    completed signed SNR values; they are context only. Actionable analysis
+    stays suppressed (engine sees not-connected) until every timeframe is ready."""
+    frames_ready = {tf: dict(availability=r["availability"], completed_bars=len(frames.get(tf, ())),
+                             required_bars=SNR_REQUIRED_BARS) for tf, r in completed_snr.items()}
+    not_ready = [tf for tf, r in completed_snr.items() if r["availability"] != "available"]
+    if feed.get("freshness") != "fresh" or feed.get("connection") != "connected":
+        state = "feed_unhealthy"
+    elif not ready:
+        state = "warming_up"
+    else:
+        state = "ready"
+    return dict(warmup=frames_ready, warmup_snr=deepcopy(completed_snr),
+                analysis_gate=dict(state=state, not_ready=not_ready),
+                provider_feed=deepcopy(feed))
 
 def aggregate(rows, preview, instrument, cutoff, approved):
     """Use the legacy UTC full-bucket convention, not claimed TradingView parity.
@@ -92,10 +113,25 @@ class Publication:
         self.lock=Lock(); self.lease=lease_seconds; self.value=None; self.at=0
     def set(self, value):
         with self.lock: self.value=deepcopy(value); self.at=monotonic()
+    def updating(self, mode):
+        """Mark a recalculation in progress.
+
+        The last validated bundle stays visible, explicitly labelled "updating",
+        but its original lease is NOT extended: if recalculation outlasts the
+        lease the envelope still expires to an unavailable state. Without a
+        current bundle an explicit unavailable "calculating" envelope is set.
+        """
+        with self.lock:
+            if (self.value is not None and self.value.get("bundle") is not None
+                    and monotonic()-self.at < self.lease):
+                self.value=dict(self.value,status="updating"); return
+            self.value={"mode":mode,"status":"calculating","bundle":None}; self.at=monotonic()
     def get(self):
         with self.lock:
             if self.value is None: return {"status":"starting","bundle":None}
-            if monotonic()-self.at > self.lease:
+            # >= : a zero lease is expired even within one coarse clock tick
+            # (Windows monotonic resolution is ~15.6 ms).
+            if monotonic()-self.at >= self.lease:
                 return {"mode":self.value["mode"],"status":"publication_expired","bundle":None}
             return deepcopy(self.value)
 
@@ -162,7 +198,7 @@ class Orchestrator:
                 if current.get("bundle"):
                     if self.mode=="live": current["provider_expires_utc"]=view.get("provider_expires_utc")
                     self.publication.set(current); return
-            self.publication.set(dict(mode=self.mode,status="calculating",bundle=None))
+            self.publication.updating(self.mode)
             counts=range(len(self.prefix)+1,len(rows)+1) if self.prefix else [len(rows)]
             if len(rows)==len(self.prefix): counts=[len(rows)]
             for count in counts:
@@ -197,12 +233,16 @@ class Orchestrator:
                     bundle=dict(snapshot=s,candles={k:v[-240:]+([previews[k]] if previews[k] else [])
                         for k,v in frames.items()},provisional_snr=snr["provisional"],snr_alignment=snr["alignment"] if s["feed"]["freshness"]=="fresh" else None,
                         processing_ms=(monotonic()-started)*1000)
+                    # Warmup/gate/provider-feed state is display-only. It is published
+                    # beside the bundle, never inside it, so the published bundle is
+                    # exactly the recorded bundle (session storage protocol).
+                    display=readiness(snr["completed"],frames,feed,ready)
                     if self.mode=="live":
                         deadline=view.get("provider_expires_utc")
                         if deadline is None or datetime.now(UTC)>=stamp(deadline):
                             self.block("trade_receipt_expired"); return
                     status="ready" if ready and s["feed"]["freshness"]=="fresh" else "warming_up_or_degraded"
-                    self.publication.set(dict(mode=self.mode,status=status,bundle=bundle,
+                    self.publication.set(dict(mode=self.mode,status=status,bundle=bundle,display=display,
                         provider_expires_utc=view.get("provider_expires_utc") if self.mode=="live" else None))
                     if self.recorder: self.recorder.publish(deepcopy(bundle))
             self.prefix=list(rows); self.last_preview=deepcopy(preview)

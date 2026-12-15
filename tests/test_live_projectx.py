@@ -65,8 +65,48 @@ def test_quote_no_candle_and_wrong_contract():
     assert s.mismatches == 1
 
 
+def test_partial_quotes_merge():
+    # Live MarketHub sends bid/ask-only quote updates without lastPrice.
+    s = store()
+    s.ingest("GatewayQuote", [CID, dict(symbol="F.US.MNQ", timestamp=iso(T),
+             bestBid=99.5, bestAsk=99.75)], T)
+    assert s.quote == (None, 99.5, 99.75) and s.last_quote == T
+    s.ingest(*quote(T + timedelta(seconds=1)))
+    s.ingest("GatewayQuote", [CID, dict(symbol="F.US.MNQ", timestamp=iso(T + timedelta(seconds=2)),
+             bestBid=100, bestAsk=100.25)], T + timedelta(seconds=2))
+    assert s.quote == (100, 100, 100.25)
+    # The carried-forward lastPrice keeps the time it was actually reported.
+    assert s.quote_field_times == {"lastPrice": T + timedelta(seconds=1),
+                                   "bestBid": T + timedelta(seconds=2),
+                                   "bestAsk": T + timedelta(seconds=2)}
+    # An older update never overwrites newer values or times.
+    s.ingest("GatewayQuote", [CID, dict(symbol="F.US.MNQ", timestamp=iso(T), lastPrice=1, bestBid=1,
+             bestAsk=1)], T + timedelta(seconds=3))
+    assert s.quote == (100, 100, 100.25) and s.quote_field_times["lastPrice"] == T + timedelta(seconds=1)
+    s.clear_stream()
+    assert s.quote is None and s.quote_field_times == {}
+    with pytest.raises(FeedError, match="invalid_event_shape"):
+        s.ingest("GatewayQuote", [CID, dict(symbol="F.US.MNQ", timestamp=iso(T))], T)
+    assert s.provisional(T + timedelta(seconds=3)) is None
+
+
+def test_batched_trades():
+    # Live MarketHub delivers a list of trade objects in one GatewayTrade message.
+    s = store()
+    prints = [dict(symbolId="F.US.MNQ", timestamp=iso(T + timedelta(seconds=n)),
+                   price=p, volume=1, type=0) for n, p in ((1, 100), (2, 102), (3, 99), (4, 101))]
+    s.ingest("GatewayTrade", [CID, prints], T + timedelta(seconds=5))
+    s.ingest("GatewayTrade", [CID, []], T + timedelta(seconds=5))
+    preview = s.provisional(T + timedelta(seconds=6))
+    assert (preview["open"], preview["high"], preview["low"], preview["close"]) == (100, 102, 99, 101)
+    for bad in ([dict(prints[0], symbolId="F.US.ENQ")], [prints[0], "x"]):
+        with pytest.raises(FeedError):
+            s.ingest("GatewayTrade", [CID, bad], T + timedelta(seconds=5))
+
+
 def test_rest_authority_and_visibility():
     s = store()
+    s.ingest(*quote(T))  # stream observed from the start of the minute
     s.ingest(*trade(T, 102))
     receipt = T + MINUTE + timedelta(seconds=2)
     s.reconcile([bar(T), bar(T)], start=T, end=T+MINUTE, received=receipt)
@@ -171,6 +211,52 @@ def test_rollover_isolates_old_store():
     assert all(c["instrument"]["contract_id"] == rest.row["id"] for c in m.view()["completed"])
 
 
+class RecordingREST(FakeREST):
+    def __init__(self):
+        super().__init__()
+        self.requests = []
+    def retrieve_bars(self, **kw):
+        self.requests.append((kw["start_time"], kw["end_time"]))
+        return super().retrieve_bars(**kw)
+
+
+def test_default_history_window_unchanged():
+    rest = RecordingREST()
+    m = ConnectionManager(rest, hub_factory=FakeHub, clock=lambda:T, monotonic=lambda:0, minimum_bars=1)
+    m.step()
+    assert rest.requests[0] == (T - timedelta(days=14), T)
+
+
+def test_rollover_start_clamps_warmup_for_exact_contract_only():
+    roll = T - timedelta(hours=20)
+    rest = RecordingREST()
+    m = ConnectionManager(rest, hub_factory=FakeHub, clock=lambda:T, monotonic=lambda:0, minimum_bars=1,
+                          rollover_start=dict(contract_id=CID, history_start_utc=iso(roll)))
+    m.step()
+    assert rest.requests[0] == (roll, T) and m.connection == "connected"
+    # A start earlier than the rolling window never widens it.
+    rest = RecordingREST()
+    m = ConnectionManager(rest, hub_factory=FakeHub, clock=lambda:T, monotonic=lambda:0, minimum_bars=1,
+                          rollover_start=dict(contract_id=CID, history_start_utc=iso(T - timedelta(days=30))))
+    m.step()
+    assert rest.requests[0] == (T - timedelta(days=14), T)
+    # A record for another contract is refused permanently, never reused.
+    rest = RecordingREST()
+    elapsed = [0]
+    m = ConnectionManager(rest, hub_factory=FakeHub, clock=lambda:T, monotonic=lambda:elapsed[0],
+                          minimum_bars=1, rollover_start=dict(contract_id="CON.F.US.MNQ.H27",
+                                                              history_start_utc=iso(roll)))
+    m.step()
+    assert m.reason == "rollover_start_contract_mismatch" and m.connection == "disconnected"
+    assert rest.requests == [] and m.hub is None
+    elapsed[0] = 10**6
+    m.step()
+    assert rest.requests == []
+    with pytest.raises(ValueError):
+        ConnectionManager(rest, rollover_start=dict(contract_id=CID,
+                          history_start_utc=iso(roll + timedelta(seconds=30))))
+
+
 def test_token_refresh_and_throttle():
     elapsed = [0]
     calls = []
@@ -253,3 +339,64 @@ def test_naive_rest_timestamp_rejected():
     raw = dict(bar(T), t="2026-12-10T14:30:00")
     with pytest.raises(ValueError):
         s.reconcile([raw], start=T, end=T+MINUTE, received=T+MINUTE)
+
+
+def test_boundary_late_prints_complete_the_closed_preview_check():
+    # Observed live: the final prints of a minute are often delivered after the
+    # local minute turned over. They are still dropped from the live provisional
+    # candle and from freshness, but they complete the closed minute's preview.
+    s = store()
+    s.ingest(*quote(T))
+    for second, p in ((1, 100), (30, 101)):
+        target, args, _ = trade(T + timedelta(seconds=second), p)
+        s.ingest(target, args, T + timedelta(seconds=second, milliseconds=200))
+    target, args, _ = trade(T + timedelta(seconds=59, milliseconds=900), 99)
+    s.ingest(target, args, T + MINUTE + timedelta(milliseconds=300))
+    assert s.late == 1 and s.boundary_late == 1
+    assert s.last_trade_time == T + timedelta(seconds=30)
+    preview = s.provisional(T + timedelta(seconds=59))
+    assert (preview["low"], preview["close"]) == (100, 101)
+    assert s.provisional(T + MINUTE + timedelta(seconds=1)) is None
+    receipt = T + MINUTE + timedelta(seconds=2)
+    s.reconcile([dict(t=iso(T), o=100, h=101, l=99, c=99, v=3)], start=T, end=T + MINUTE, received=receipt)
+    assert (s.preview_checks, s.preview_differences) == (1, 0)
+    assert s.completed(receipt)[0]["close"] == 99 and s.completed(receipt)[0]["completed"]
+    assert s.boundary_trades == {} and s.closed_previews == {}
+
+
+def test_preview_difference_field_and_tie_order_counts():
+    s = store()
+    s.ingest(*quote(T))
+    # Two prints share the final exchange timestamp; arrival order picks 101.
+    for p, ms in ((100, 100), (102, 200), (101, 300)):
+        stamp = T + timedelta(seconds=10 if p == 100 else 50)
+        target, args, _ = trade(stamp, p)
+        s.ingest(target, args, stamp + timedelta(milliseconds=ms))
+    receipt = T + MINUTE + timedelta(seconds=2)
+    s.reconcile([dict(t=iso(T), o=100, h=102, l=100, c=102, v=3)], start=T, end=T + MINUTE, received=receipt)
+    assert (s.preview_checks, s.preview_differences) == (1, 1)
+    assert s.preview_field_differences == dict(open=0, high=0, low=0, close=1)
+    assert s.preview_tie_order_differences == 1
+    # Boundary prints for a minute REST already finalised are not kept.
+    target, args, _ = trade(T + timedelta(seconds=59), 100)
+    s.ingest(target, args, T + MINUTE + timedelta(milliseconds=500))
+    assert s.boundary_late == 0 and s.boundary_trades == {}
+
+
+def test_minute_in_which_stream_started_is_not_compared():
+    # Observed live: the first minute after (re)connecting differed in its open,
+    # because prints before the stream started were never received.
+    s = store()
+    target, args, _ = trade(T + timedelta(seconds=20), 101)
+    s.ingest(target, args, T + timedelta(seconds=20, milliseconds=200))
+    target, args, _ = trade(T + MINUTE + timedelta(seconds=1), 101)
+    s.ingest(target, args, T + MINUTE + timedelta(seconds=1, milliseconds=200))
+    receipt = T + 2 * MINUTE + timedelta(seconds=2)
+    s.reconcile([dict(t=iso(T), o=100, h=101, l=100, c=101, v=2),
+                 dict(t=iso(T + MINUTE), o=101, h=101, l=101, c=101, v=1)],
+                start=T, end=T + 2 * MINUTE, received=receipt)
+    assert s.preview_partial_minutes == 1
+    assert (s.preview_checks, s.preview_differences) == (1, 0)
+    assert [b["open"] for b in s.completed(receipt)] == [100, 101]
+    s.clear_stream()
+    assert s.stream_started is None

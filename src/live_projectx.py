@@ -255,6 +255,23 @@ def candle(instrument, start, received, o, h, l, c, v, completed):
         volume=None if v is None else size(v)), instrument, iso(received))
 
 
+def ohlc(prints):
+    # Exchange time, then arrival order (no documented sequence for ties).
+    prices = [p for _, _, p in sorted(prints, key=lambda x: (x[0], x[1]))]
+    return prices[0], max(prices), min(prices), prices[-1]
+
+
+def tie_order_explains(prints, preview, final):
+    # True when only open/close differ and each REST value is a price printed at
+    # the same exchange timestamp as the preview's first/last print: prints with
+    # equal timestamps have no documented sequence, so arrival order is a guess.
+    if preview[1:3] != final[1:3]:
+        return False
+    first, last = min(t for t, _, _ in prints), max(t for t, _, _ in prints)
+    return (final[0] in {p for t, _, p in prints if t == first}
+            and final[3] in {p for t, _, p in prints if t == last})
+
+
 class CandleStore:
     """REST-authoritative completed candles; trade-only provisional OHLC."""
     def __init__(self, instrument, *, known_closed_gaps=(), max_bars=60000):
@@ -267,19 +284,29 @@ class CandleStore:
         self.last_trade = self.last_quote = self.last_event = None
         self.last_trade_time = self.last_quote_time = None
         self.quote = None
+        self.quote_field_times = {}
         self.correction = False
         self.ambiguous = False
         self.duplicates = self.late = self.mismatches = 0
+        self.quote_count = self.trade_count = 0
         self.preview_checks = self.preview_differences = 0
+        # Count-only diagnostics for preview/REST differences (no prices exposed).
+        self.boundary_late = self.preview_tie_order_differences = self.preview_partial_minutes = 0
+        self.stream_started = None
+        self.preview_field_differences = dict.fromkeys(("open", "high", "low", "close"), 0)
         self.closed_previews = {}
+        self.boundary_trades = {}
 
     def clear_stream(self):
         self.trades.clear()
         self.closed_previews.clear()
+        self.boundary_trades.clear()
+        self.stream_started = None
         self.preview_start = None
         self.last_trade = self.last_quote = self.last_event = None
         self.last_trade_time = self.last_quote_time = None
         self.quote = None
+        self.quote_field_times = {}
         self.ambiguous = False
 
     def ingest(self, target, args, received):
@@ -288,9 +315,22 @@ class CandleStore:
         if not isinstance(args, list) or len(args) != 2:
             raise FeedError("invalid_event_shape")
         cid, data = args
+        if self.stream_started is None:
+            self.stream_started = received
         if cid != self.instrument["contract_id"]:
             self.mismatches += 1
             return
+        if target == "GatewayTrade" and isinstance(data, list):
+            # Observed live (2026-12-14): MarketHub batches prints, one message
+            # carrying a list of trade objects. Each print is validated alone.
+            for item in data:
+                self._ingest_one(target, item, received)
+            return
+        self._ingest_one(target, data, received)
+
+    QUOTE_FIELDS = ("lastPrice", "bestBid", "bestAsk")
+
+    def _ingest_one(self, target, data, received):
         if not isinstance(data, dict):
             raise FeedError("invalid_event_shape")
         key = "symbol" if target == "GatewayQuote" else "symbolId"
@@ -303,16 +343,37 @@ class CandleStore:
             self.late += 1
             return
         if target == "GatewayQuote":
-            q = tuple(price(data[k]) for k in ("lastPrice", "bestBid", "bestAsk"))
-            if self.last_quote_time is None or t > self.last_quote_time:
-                self.quote = q
+            self.quote_count += 1
+            # Observed live: quotes are partial updates (often bid/ask only, no
+            # lastPrice). Merge present fields onto the previous quote; a field
+            # never yet received stays None. Quotes never build candles.
+            present = {k: price(data[k]) for k in self.QUOTE_FIELDS if data.get(k) is not None}
+            if not present:
+                raise FeedError("invalid_event_shape")
+            if self.last_quote_time is None or t >= self.last_quote_time:
+                prior = self.quote or (None,) * len(self.QUOTE_FIELDS)
+                self.quote = tuple(present.get(k, prior[i]) for i, k in enumerate(self.QUOTE_FIELDS))
+                # Only fields actually present in this update get its timestamp;
+                # a carried-forward value keeps the time it was last reported.
+                self.quote_field_times.update({k: t for k in present})
                 self.last_quote_time, self.last_quote = t, received
                 self.last_event = max(filter(None, (self.last_event, received)))
             return
+        self.trade_count += 1
         p, v = price(data["price"]), size(data["volume"])
         start = minute(t)
         if start != minute(received):
             self.late += 1
+            if start == minute(received) - MINUTE and start not in self.bars:
+                # A print of the previous minute delivered after the local minute
+                # turned over (observed live: ~115 of 116 late prints, the final
+                # prints of almost every minute). It never changes the current
+                # provisional candle or freshness; it completes the closed minute's
+                # preview so the preview/REST check compares like with like.
+                self.boundary_late += 1
+                self.boundary_trades.setdefault(start, []).append((t, received, p))
+                while len(self.boundary_trades) > 60:
+                    del self.boundary_trades[min(self.boundary_trades)]
             return
         if self.preview_start != start:
             self._seal_preview(received)
@@ -338,9 +399,12 @@ class CandleStore:
             return
         if self.preview_start in self.bars or self.preview_start in self.closed_previews:
             return
-        ordered = sorted(self.trades, key=lambda k: (k[0], self.trades[k]))
-        prices = [k[1] for k in ordered]
-        self.closed_previews[self.preview_start] = (prices[0], max(prices), min(prices), prices[-1])
+        if self.stream_started is None or self.preview_start < self.stream_started:
+            # The stream (re)started inside this minute: earlier prints were never
+            # observed, so the preview is partial and is not compared with REST.
+            self.preview_partial_minutes += 1
+            return
+        self.closed_previews[self.preview_start] = [(k[0], r, k[1]) for k, r in self.trades.items()]
         if len(self.closed_previews) > 60:
             del self.closed_previews[min(self.closed_previews)]
 
@@ -394,11 +458,19 @@ class CandleStore:
         if len(self.bars.keys() | incoming.keys()) > self.max_bars:
             raise FeedError("history_capacity_requires_new_epoch")
         for t, c in incoming.items():
-            preview = self.closed_previews.pop(t, None)
-            if preview is not None:
+            prints = self.closed_previews.pop(t, None)
+            late = self.boundary_trades.pop(t, [])
+            if prints is not None:
                 self.preview_checks += 1
-                if preview != tuple(c[k] for k in ("open", "high", "low", "close")):
+                final = tuple(c[k] for k in ("open", "high", "low", "close"))
+                prints = prints + late
+                preview = ohlc(prints)
+                if preview != final:
                     self.preview_differences += 1
+                    for name, a, b in zip(self.preview_field_differences, preview, final):
+                        self.preview_field_differences[name] += a != b
+                    if tie_order_explains(prints, preview, final):
+                        self.preview_tie_order_differences += 1
             self.bars.setdefault(t, c)
 
     def completed(self, as_of):
@@ -443,9 +515,20 @@ class ConnectionManager:
     """Caller drives step() on one thread. No background workers or disk writes."""
     def __init__(self, rest, *, hub_factory=MarketHub, clock=now_utc,
                  monotonic=time.monotonic, warmup_days=14, max_receipt_age=15,
-                 max_completed_age=90, minimum_bars=3600, known_closed_gaps=()):
+                 max_completed_age=90, minimum_bars=3600, known_closed_gaps=(),
+                 rollover_start=None):
         if min(warmup_days, max_receipt_age, max_completed_age, minimum_bars) <= 0:
             raise ValueError("positive settings required")
+        # Optional, explicit rollover-based startup (see docs/LIVE_ROLLOVER_STARTUP.md).
+        # None keeps the default rolling warmup window. When set, history is never
+        # requested before start_utc, and only for the exact named contract: if the
+        # active contract differs, the feed refuses rather than reusing the policy.
+        self.rollover_start = None
+        if rollover_start is not None:
+            cid, start = rollover_start["contract_id"], stamp(rollover_start["history_start_utc"])
+            if not isinstance(cid, str) or not cid or start.second or start.microsecond:
+                raise ValueError("rollover start needs an exact contract and whole-minute UTC start")
+            self.rollover_start = (cid, start)
         self.rest, self.factory, self.clock, self.mono = rest, hub_factory, clock, monotonic
         self.warmup_days, self.receipt_age, self.completed_age = warmup_days, max_receipt_age, max_completed_age
         self.minimum_bars, self.known_closed_gaps = minimum_bars, known_closed_gaps
@@ -478,6 +561,11 @@ class ConnectionManager:
         end = minute(self.clock())
         if warmup or not self.store.bars:
             start = end - timedelta(days=self.warmup_days)
+            if self.rollover_start is not None:
+                cid, roll = self.rollover_start
+                if self.store.instrument["contract_id"] != cid:
+                    raise FeedError("rollover_start_contract_mismatch")
+                start = max(start, roll)
         else:
             start = min(end - timedelta(minutes=5), max(self.store.bars) - MINUTE)
         rows = self.rest.retrieve_bars(contract_id=self.store.instrument["contract_id"],
@@ -532,7 +620,8 @@ class ConnectionManager:
                 "hub_logout", "market_data_replaced", "hub_rate_limited",
                 "completed_prefix_changed", "active_contract_not_unique",
                 "invalid_contract_metadata", "invalid_active_contract",
-                "subscription_rejected", "history_capacity_requires_new_epoch"} else "connection_or_data_error"
+                "subscription_rejected", "history_capacity_requires_new_epoch",
+                "rollover_start_contract_mismatch"} else "connection_or_data_error"
             self._close_hub()
             if code == "hub_logout":
                 self.rest.invalidate()
@@ -543,7 +632,8 @@ class ConnectionManager:
             delay = min(60, 2 ** min(self.failures, 6))
             if code == "hub_rate_limited" or getattr(exc, "status_code", None) == 429:
                 delay = max(delay, 60)
-            if self.replacements >= 3 or code in ("completed_prefix_changed", "history_capacity_requires_new_epoch"):
+            if self.replacements >= 3 or code in ("completed_prefix_changed", "history_capacity_requires_new_epoch",
+                                                "rollover_start_contract_mismatch"):
                 # Avoid fighting another client or silently replacing engine history.
                 self.connection = "disconnected"
                 self.retry_at = float("inf")
@@ -569,11 +659,19 @@ class ConnectionManager:
                     trade_seen=bool(self.store and self.store.last_trade),
                     completed_count=len(self.store.bars) if self.store else 0,
                     preview_checks=self.store.preview_checks if self.store else 0,
-                    preview_differences=self.store.preview_differences if self.store else 0)
+                    preview_differences=self.store.preview_differences if self.store else 0,
+                    preview_field_differences=dict(self.store.preview_field_differences) if self.store else {},
+                    boundary_late=self.store.boundary_late if self.store else 0,
+                    preview_tie_order_differences=self.store.preview_tie_order_differences if self.store else 0,
+                    preview_partial_minutes=self.store.preview_partial_minutes if self.store else 0,
+                    quotes=self.store.quote_count if self.store else 0,
+                    trades=self.store.trade_count if self.store else 0,
+                    late=self.store.late if self.store else 0,
+                    duplicates=self.store.duplicates if self.store else 0)
 
 
-def local_manager(*, live):
+def local_manager(*, live, **settings):
     load_simple_env()
     credentials = credentials_from_environment()
     return ConnectionManager(ReadOnlyREST(username=credentials.username,
-                                          api_key=credentials.api_key, live=live))
+                                          api_key=credentials.api_key, live=live), **settings)
