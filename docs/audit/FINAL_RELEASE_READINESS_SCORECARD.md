@@ -1,0 +1,42 @@
+# Release-readiness scorecard — interim evidence, NOT final approval
+**NOT APPROVED for live reliance.** Pinned app 027108f2ab62acfc59a7cb6c97bf6b51968882ec; Topstep 0b0accf960764fb65a2fcc126d5a7c1e5c6cc442. This document addresses final scorecard format but remains explicitly provisional; audit does not meet all completion requirements. No numerical estimate of unenumerated original requirements or overall code audit coverage.
+
+## Measured scope
+The 91 grouped requirement units in REQUIREMENTS_MATRIX.md are the denominator; each gets equal weight, partial/incorrect implementation gets 0.5, missing gets 0; bounded verification credit 0.5 for incomplete component proof, 1 for verified stated scope, 0 for unverified, blocked or incorrect. These are ordinal evidence credits, not probability or time-to-completion. No overall release percentage: gating failures cannot be averaged away. No independent code coverage percentage without a coverage run. Full-original-requirement denominator not yet established; missing atomic decomposition remains explicit.
+
+|Area|Units|Implementation credit|Verification credit|
+|---|---:|---:|---:|
+|Strategy|13|7/13 (53.8%)|2.5/13 (19.2%)|
+|SNR|5|4.5/5 (90.0%)|4/5 (80.0%)|
+|Data|9|6/9 (66.7%)|4/9 (44.4%)|
+|Integrity|6|4.5/6 (75.0%)|4/6 (66.7%)|
+|Contracts|4|2.5/4 (62.5%)|1.5/4 (37.5%)|
+|Backend|10|6.5/10 (65.0%)|4.5/10 (45.0%)|
+|Finance|10|8.5/10 (85.0%)|7/10 (70.0%)|
+|Integration|7|5.5/7 (78.6%)|4/7 (57.1%)|
+|Frontend|8|4/8 (50.0%)|3/8 (37.5%)|
+|Topstep|3|1.5/3 (50.0%)|1.5/3 (50.0%)|
+|Security|5|4/5 (80.0%)|2/5 (40.0%)|
+|Synthetic|3|2/3 (66.7%)|1/3 (33.3%)|
+|Windows|2|1.5/2 (75.0%)|1/2 (50.0%)|
+|Live|3|1/3 (33.3%)|0/3 (0.0%)|
+|Testing|3|2/3 (66.7%)|1.5/3 (50.0%)|
+|Total scoped units|91|61/91 (67.0%)|41.5/91 (45.6%)|
+
+## Acceptance classification (§31)
+|Capability|Verdict|Reason|
+|---|---|---|
+|Individual component development|CONDITIONALLY APPROVED|Bounded synthetic development checks only; F-001–021 remain open, not production acceptance.|
+|Combined application implementation|NOT APPROVED|Strategy/runtime defects, final-tree real browser failure.|
+|Synthetic operation|CONDITIONALLY APPROVED|For offline development and investigating defects, not golden strategy or all-workspace acceptance.|
+|Local Windows operation|INSUFFICIENT EVIDENCE|72 hosted Windows cases/build pass; personal Windows performance, restart and sleep untested.|
+|Read-only live market observation|BLOCKED|Pinned parser/recovery/freshness failures and local patch unavailable.|
+|Real session recording|BLOCKED|Provider retention permission absent and recording disabled.|
+|Replay and Blind Practice|CONDITIONALLY APPROVED|Known synthetic model only; F-016/017, arbitrary recording and expanded actual browser unresolved.|
+|Financial reporting|CONDITIONALLY APPROVED|Bounded synthetic FIFO and unknown cost behavior verified; chronology and scale-out/post-exit gaps. Not certified actual reporting.|
+|Trading Coach|CONDITIONALLY APPROVED|Deterministic synthetic explanations; provenance and excursion gaps; no external AI.|
+|TopstepX drawing synchronization|BLOCKED|Synthetic synchronization only, no actual chart adapter or persistent registry verification.|
+|Daily trading assistance|NOT APPROVED|No verified positive full-engine entry sequence, feed correctness, Pine parity or shadow sessions.|
+
+## Release gates
+All high-severity findings remedied or expressly scoped out with owner approval; actual four-direction candle-derived positives and failed paths; exact provider contract/receipt behavior and rollover; matching original Pine; full exact-head and actual-browser CI; Windows local benchmark and restart; independent historical/privacy/financial acceptance; documented retention and P01 permission. Separate synthetic-only acceptance from live. Do not let aggregate credits override gates.
