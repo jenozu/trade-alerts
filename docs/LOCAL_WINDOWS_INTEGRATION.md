@@ -67,3 +67,8 @@ Live mode needs `-Subscription sim|live` and a reviewed `-ApprovedGaps` closure 
 - Journal has backend + CSV import, no dashboard UI; analytics/replay/coach awaiting development.
 - Exchange calendar / approved closure gaps, SNR Pine parity, ProjectX entitlement and retention unverified.
 - Dashboard `package-lock.json` is gitignored by design decision; npm transitive versions not locked.
+
+## Live testing (2026-12-14)
+
+ProjectX REST and MarketHub verified read-only. Live startup from the verified MNQ roll, warmup per timeframe, approved closures and the live-feed defects found are documented in [LIVE_ROLLOVER_STARTUP.md](LIVE_ROLLOVER_STARTUP.md).
+

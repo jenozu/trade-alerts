@@ -1,0 +1,9 @@
+{
+ "contract_id": "CON.F.US.MNQ.H27",
+ "history_start_utc": "2026-12-13T23:00:00+00:00",
+ "feed_minimum_bars": 15,
+ "basis": "First CME Globex session (trade date 2026-12-14, opened Sun 2026-12-13 18:00 ET) in which MNQH27 1m volume exceeded MNQZ26 (H27 share 54.2% vs 1.2% the prior session) and ProjectX reports H27 as the active contract; H27 had complete 1380/1380 minute coverage from this session. Verified 2026-12-14 from read-only ProjectX history, not by choosing where gaps end.",
+ "feed_minimum_bars_note": "Feed-level display minimum only (one 1m SNR warmup). The default 3600-bar minimum equals 15 x 4h bars; that requirement is still enforced: the runtime publishes no actionable analysis until all six signed SNR timeframes are available.",
+ "expires": "Replace at the next MNQ roll (MNQH27 -> MNQM27). The feed refuses this record if the active contract differs.",
+ "approved_by": "user, 2026-12-14 (Option 1, controlled initial live testing)"
+}

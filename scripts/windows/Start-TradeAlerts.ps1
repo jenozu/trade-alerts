@@ -10,7 +10,9 @@
     synthetic (default)  engine-generated simulated MNQ session, no credentials
     mock                 real connection manager with in-process mocked provider
     live                 READ-ONLY ProjectX market data; requires -Subscription
-                         and a reviewed -ApprovedGaps closure file (see docs)
+                         and a reviewed -ApprovedGaps closure file (see docs).
+                         Optional -RolloverStart <reviewed JSON> starts history at the
+                         verified contract roll (docs\LIVE_ROLLOVER_STARTUP.md).
 .EXAMPLE
   .\scripts\windows\Start-TradeAlerts.ps1
 .EXAMPLE
@@ -21,6 +23,7 @@ param(
     [ValidateSet('synthetic', 'mock', 'live')][string]$Mode = 'synthetic',
     [ValidateSet('sim', 'live')][string]$Subscription,
     [string]$ApprovedGaps,
+    [string]$RolloverStart,
     [int]$Port = 8765,
     [switch]$Build,
     [switch]$NoBrowser,
@@ -49,6 +52,10 @@ if ($Mode -eq 'live') {
     if (Test-Path $envFile) { foreach ($l in [IO.File]::ReadAllLines($envFile)) { if ($l -match '^\s*(PROJECTX_USERNAME|PROJECTX_API_KEY)\s*=(.+)$' -and $Matches[2].Trim()) { $set[$Matches[1]] = $true } } }
     if (-not ($set['PROJECTX_USERNAME'] -and $set['PROJECTX_API_KEY'])) { Fail 'PROJECTX_USERNAME / PROJECTX_API_KEY are blank in .env - not attempting authentication.' }
     $appArgs += @('--subscription', $Subscription, '--approved-gaps', (Resolve-Path $ApprovedGaps).Path)
+    if ($RolloverStart) {
+        if (-not (Test-Path $RolloverStart)) { Fail "rollover start record not found: $RolloverStart" }
+        $appArgs += @('--rollover-start', (Resolve-Path $RolloverStart).Path)
+    }
 }
 
 # Already running?

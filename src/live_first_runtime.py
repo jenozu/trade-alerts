@@ -12,7 +12,7 @@ from src.live_contracts import (TIMEFRAMES, utc, validate_candle_series,
     validate_candle, validate_instrument, validate_snapshot, same_metadata,
     source_namespace, canonical_bytes)
 from src.live_first_analysis import ContinuousAnalysis
-from src.signed_snr import build_multitimeframe_signed_snr
+from src.signed_snr import build_multitimeframe_signed_snr, PERIOD as SNR_PERIOD
 from structure import load_strategy_config
 from sessions import load_sessions_config
 
@@ -29,6 +29,28 @@ def stamp(value):
 
 def bucket(start, minutes):
     return datetime.fromtimestamp(int(start.timestamp()) // (minutes*60) * minutes*60, UTC)
+
+# Completed bars a timeframe needs before its first signed SNR value: Wilder ATR
+# seeds on PERIOD true ranges and the momentum compares close[0] with close[PERIOD].
+SNR_REQUIRED_BARS = SNR_PERIOD + 1
+RECORDED_BUNDLE_KEYS = ("snapshot","candles","provisional_snr","snr_alignment","processing_ms")
+
+def readiness(completed_snr, frames, feed, ready):
+    """Per-timeframe warmup status for display. Readings are the validated
+    completed signed SNR values; they are context only. Actionable analysis
+    stays suppressed (engine sees not-connected) until every timeframe is ready."""
+    frames_ready = {tf: dict(availability=r["availability"], completed_bars=len(frames.get(tf, ())),
+                             required_bars=SNR_REQUIRED_BARS) for tf, r in completed_snr.items()}
+    not_ready = [tf for tf, r in completed_snr.items() if r["availability"] != "available"]
+    if feed.get("freshness") != "fresh" or feed.get("connection") != "connected":
+        state = "feed_unhealthy"
+    elif not ready:
+        state = "warming_up"
+    else:
+        state = "ready"
+    return dict(warmup=frames_ready, warmup_snr=deepcopy(completed_snr),
+                analysis_gate=dict(state=state, not_ready=not_ready),
+                provider_feed=deepcopy(feed))
 
 def aggregate(rows, preview, instrument, cutoff, approved):
     """Use the legacy UTC full-bucket convention, not claimed TradingView parity.
@@ -211,7 +233,8 @@ class Orchestrator:
                 if final:
                     bundle=dict(snapshot=s,candles={k:v[-240:]+([previews[k]] if previews[k] else [])
                         for k,v in frames.items()},provisional_snr=snr["provisional"],snr_alignment=snr["alignment"] if s["feed"]["freshness"]=="fresh" else None,
-                        processing_ms=(monotonic()-started)*1000)
+                        processing_ms=(monotonic()-started)*1000,
+                        **readiness(snr["completed"],frames,feed,ready))
                     if self.mode=="live":
                         deadline=view.get("provider_expires_utc")
                         if deadline is None or datetime.now(UTC)>=stamp(deadline):
@@ -219,7 +242,8 @@ class Orchestrator:
                     status="ready" if ready and s["feed"]["freshness"]=="fresh" else "warming_up_or_degraded"
                     self.publication.set(dict(mode=self.mode,status=status,bundle=bundle,
                         provider_expires_utc=view.get("provider_expires_utc") if self.mode=="live" else None))
-                    if self.recorder: self.recorder.publish(deepcopy(bundle))
+                    # Warmup/gate fields are display-only and outside the recorded bundle contract.
+                    if self.recorder: self.recorder.publish(deepcopy({k:v for k,v in bundle.items() if k in RECORDED_BUNDLE_KEYS}))
             self.prefix=list(rows); self.last_preview=deepcopy(preview)
         except Exception as exc:
             # Do not expose provider exceptions, raw events, or stale signals.

@@ -75,6 +75,16 @@ def test_partial_quotes_merge():
     s.ingest("GatewayQuote", [CID, dict(symbol="F.US.MNQ", timestamp=iso(T + timedelta(seconds=2)),
              bestBid=100, bestAsk=100.25)], T + timedelta(seconds=2))
     assert s.quote == (100, 100, 100.25)
+    # The carried-forward lastPrice keeps the time it was actually reported.
+    assert s.quote_field_times == {"lastPrice": T + timedelta(seconds=1),
+                                   "bestBid": T + timedelta(seconds=2),
+                                   "bestAsk": T + timedelta(seconds=2)}
+    # An older update never overwrites newer values or times.
+    s.ingest("GatewayQuote", [CID, dict(symbol="F.US.MNQ", timestamp=iso(T), lastPrice=1, bestBid=1,
+             bestAsk=1)], T + timedelta(seconds=3))
+    assert s.quote == (100, 100, 100.25) and s.quote_field_times["lastPrice"] == T + timedelta(seconds=1)
+    s.clear_stream()
+    assert s.quote is None and s.quote_field_times == {}
     with pytest.raises(FeedError, match="invalid_event_shape"):
         s.ingest("GatewayQuote", [CID, dict(symbol="F.US.MNQ", timestamp=iso(T))], T)
     assert s.provisional(T + timedelta(seconds=3)) is None
@@ -198,6 +208,52 @@ def test_rollover_isolates_old_store():
     m.step()
     assert m.generation == 2 and m.store is not old
     assert all(c["instrument"]["contract_id"] == rest.row["id"] for c in m.view()["completed"])
+
+
+class RecordingREST(FakeREST):
+    def __init__(self):
+        super().__init__()
+        self.requests = []
+    def retrieve_bars(self, **kw):
+        self.requests.append((kw["start_time"], kw["end_time"]))
+        return super().retrieve_bars(**kw)
+
+
+def test_default_history_window_unchanged():
+    rest = RecordingREST()
+    m = ConnectionManager(rest, hub_factory=FakeHub, clock=lambda:T, monotonic=lambda:0, minimum_bars=1)
+    m.step()
+    assert rest.requests[0] == (T - timedelta(days=14), T)
+
+
+def test_rollover_start_clamps_warmup_for_exact_contract_only():
+    roll = T - timedelta(hours=20)
+    rest = RecordingREST()
+    m = ConnectionManager(rest, hub_factory=FakeHub, clock=lambda:T, monotonic=lambda:0, minimum_bars=1,
+                          rollover_start=dict(contract_id=CID, history_start_utc=iso(roll)))
+    m.step()
+    assert rest.requests[0] == (roll, T) and m.connection == "connected"
+    # A start earlier than the rolling window never widens it.
+    rest = RecordingREST()
+    m = ConnectionManager(rest, hub_factory=FakeHub, clock=lambda:T, monotonic=lambda:0, minimum_bars=1,
+                          rollover_start=dict(contract_id=CID, history_start_utc=iso(T - timedelta(days=30))))
+    m.step()
+    assert rest.requests[0] == (T - timedelta(days=14), T)
+    # A record for another contract is refused permanently, never reused.
+    rest = RecordingREST()
+    elapsed = [0]
+    m = ConnectionManager(rest, hub_factory=FakeHub, clock=lambda:T, monotonic=lambda:elapsed[0],
+                          minimum_bars=1, rollover_start=dict(contract_id="CON.F.US.MNQ.H27",
+                                                              history_start_utc=iso(roll)))
+    m.step()
+    assert m.reason == "rollover_start_contract_mismatch" and m.connection == "disconnected"
+    assert rest.requests == [] and m.hub is None
+    elapsed[0] = 10**6
+    m.step()
+    assert rest.requests == []
+    with pytest.raises(ValueError):
+        ConnectionManager(rest, rollover_start=dict(contract_id=CID,
+                          history_start_utc=iso(roll + timedelta(seconds=30))))
 
 
 def test_token_refresh_and_throttle():

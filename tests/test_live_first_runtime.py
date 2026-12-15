@@ -144,3 +144,45 @@ def test_live_calendar_normalization_without_credentials():
     from src.live_first_app import create_app
     create_app("live",subscription="sim",gaps=[["2026-12-10T22:00:00+00:00","2026-12-10T23:00:00+00:00"]])
     with pytest.raises(ValueError): create_app("live",subscription="sim",gaps=[["2026-12-10T23:00:00+00:00","2026-12-10T22:00:00+00:00"]])
+
+
+def test_readiness_gate_states():
+    from src.live_first_runtime import readiness, SNR_REQUIRED_BARS
+    ok=lambda tf:dict(timeframe=tf,availability="available",value=0.5)
+    snr={tf:ok(tf) for tf in TIMEFRAMES}; snr["4h"]=dict(timeframe="4h",availability="warmup",value=None)
+    frames={tf:[0]*(SNR_REQUIRED_BARS if tf!="4h" else 5) for tf in TIMEFRAMES}
+    fresh=dict(connection="connected",freshness="fresh")
+    out=readiness(snr,frames,fresh,ready=False)
+    assert SNR_REQUIRED_BARS==15
+    assert out["analysis_gate"]==dict(state="warming_up",not_ready=["4h"])
+    assert out["warmup"]["4h"]==dict(availability="warmup",completed_bars=5,required_bars=15)
+    assert readiness(snr,frames,dict(fresh,freshness="stale"),ready=False)["analysis_gate"]["state"]=="feed_unhealthy"
+    assert readiness({tf:ok(tf) for tf in TIMEFRAMES},frames,fresh,ready=True)["analysis_gate"]==dict(state="ready",not_ready=[])
+
+
+def test_rollover_start_is_live_only_and_complete(tmp_path):
+    from src.live_first_app import create_app, load_rollover_start
+    record=dict(contract_id="CON.F.US.MNQ.H27",history_start_utc="2026-12-13T23:00:00+00:00",feed_minimum_bars=15)
+    with pytest.raises(ValueError):
+        create_app("synthetic",rollover_start=record)
+    path=tmp_path/"r.json"
+    for bad in (dict(record,feed_minimum_bars=0),{k:v for k,v in record.items() if k!="contract_id"}):
+        path.write_text(json.dumps(bad))
+        with pytest.raises(ValueError):
+            load_rollover_start(path)
+    path.write_text(json.dumps(record))
+    assert load_rollover_start(path)==record
+    shipped=load_rollover_start(Path(__file__).resolve().parents[1]/"config"/"live_rollover_start.MNQH27.json")
+    assert shipped["contract_id"]=="CON.F.US.MNQ.H27" and shipped["history_start_utc"]=="2026-12-13T23:00:00+00:00"
+
+
+def test_shipped_closures_are_scheduled_cme_halts_only():
+    from zoneinfo import ZoneInfo
+    from datetime import datetime
+    et=ZoneInfo("America/New_York")
+    gaps=json.loads((Path(__file__).resolve().parents[1]/"config"/"live_approved_closures.2026-12-14_to_2026-12-23.json").read_text())
+    assert gaps
+    for a,b in gaps:
+        a,b=(datetime.fromisoformat(x).astimezone(et) for x in (a,b))
+        assert (a.hour,a.minute,b.hour,b.minute)==(17,0,18,0)
+        assert (a.date()==b.date() and a.weekday()<=3) or (a.weekday()==4 and b.weekday()==6 and (b-a).days==2)
