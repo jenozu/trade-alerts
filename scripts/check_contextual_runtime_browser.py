@@ -1,5 +1,6 @@
 """Actual loopback backend + React, real orchestrator, synthetic source only."""
 from threading import Thread, Event
+from datetime import datetime, timedelta
 from time import perf_counter, sleep
 from urllib.request import urlopen
 import json
@@ -66,18 +67,36 @@ try:
         # actual publication on each step rather than sleeping blindly.
         context_ms=[env["display"]["contextual_processing_ms"]]
         update_ms=[]
-        for _ in range(4):
+        from playwright.sync_api import expect
+        initial_cutoff=datetime.fromisoformat(env["bundle"]["snapshot"]["as_of_utc"])
+        assert initial_cutoff==source.now
+        assert initial_cutoff.astimezone(__import__("zoneinfo").ZoneInfo("America/New_York")).strftime("%H:%M:%S")=="09:28:00"
+        for i in range(1,5):
             before=env["bundle"]["snapshot"]["snapshot_id"]
+            expected=initial_cutoff+timedelta(seconds=30*i)
             start=perf_counter()
             advance.set()
-            page.wait_for_function("""async id=>{
-              const r=await fetch('/api/state',{cache:'no-store'});const e=await r.json();
-              return e.bundle&&e.bundle.snapshot.snapshot_id!==id&&e.status!=='updating';
-            }""",arg=before,polling=100,timeout=120000)
-            with urlopen(url+"/api/state") as response: env=json.load(response)
+            deadline=start+30
+            while True:
+                with urlopen(url+"/api/state",timeout=3) as response:
+                    candidate=json.load(response)
+                if candidate.get("bundle") and candidate["status"]!="updating":
+                    snapshot=candidate["bundle"]["snapshot"]
+                    if datetime.fromisoformat(snapshot["as_of_utc"])==expected:
+                        assert snapshot["snapshot_id"]!=before
+                        env=candidate
+                        break
+                assert perf_counter()<deadline, ("expected cutoff",expected,"actual",source.now,candidate.get("status"))
+                sleep(.05)
+            # A backend publication alone is not the browser acceptance gate.
+            # Confirm that React has consumed this exact snapshot before advancing.
+            expect(page.locator(".provenance")).to_contain_text(env["bundle"]["snapshot"]["snapshot_id"],timeout=10000)
             update_ms.append((perf_counter()-start)*1000)
             context_ms.append(env["display"]["contextual_processing_ms"])
-        from playwright.sync_api import expect
+            assert env["display"]["contextual_levels"]["fresh"]
+            assert env["display"]["contextual_levels"]["as_of_utc"]==env["bundle"]["snapshot"]["as_of_utc"]
+        assert env["display"]["contextual_levels"]["readiness"]["premarket"]["status"]=="final"
+        assert env["display"]["contextual_levels"]["readiness"]["overnight"]["status"]=="final"
         expect(panel.get_by_test_id("context-premarket")).to_contain_text("Completed",timeout=10000)
         expect(panel.get_by_test_id("context-overnight")).to_contain_text("Completed")
         assert page.locator(".legend [data-drawing-id]").evaluate_all("es=>es.map(e=>e.dataset.drawingId)")==ids
