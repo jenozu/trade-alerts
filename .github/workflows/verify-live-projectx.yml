@@ -1,0 +1,42 @@
+name: Verify Live First ProjectX market data
+
+on:
+  push:
+    branches: [feat/live-first-projectx-market-data]
+  pull_request:
+    branches: [feat/live-first-data-contracts]
+    paths:
+      - 'src/live_projectx.py'
+      - 'tests/test_live_projectx.py'
+      - 'scripts/projectx_live_diagnostic.py'
+      - 'requirements-live-projectx.txt'
+      - '.github/workflows/verify-live-projectx.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GIT_AUTHOR_NAME: CI Fixture
+      GIT_AUTHOR_EMAIL: ci-fixture@example.invalid
+      GIT_COMMITTER_NAME: CI Fixture
+      GIT_COMMITTER_EMAIL: ci-fixture@example.invalid
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt -r requirements-live-integration.txt playwright
+      - name: Mocked market data tests
+        run: python -m pytest -q tests/test_live_projectx.py --junitxml=projectx-focused.xml
+      - name: Full repository regression
+        if: always()
+        run: python -m pytest -q --junitxml=projectx-regression.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: projectx-test-evidence
+          path: projectx-*.xml

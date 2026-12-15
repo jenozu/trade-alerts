@@ -1,0 +1,72 @@
+name: Verify Live First market replay
+on:
+  pull_request:
+    branches: ['feat/live-first-trading-journal']
+  push:
+    branches: ['feat/live-first-market-replay']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    env:
+      GIT_AUTHOR_NAME: CI Fixture
+      GIT_AUTHOR_EMAIL: ci-fixture@example.invalid
+      GIT_COMMITTER_NAME: CI Fixture
+      GIT_COMMITTER_EMAIL: ci-fixture@example.invalid
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt -r requirements-live-integration.txt playwright
+      - name: Replay, journal, storage and shared contracts
+        run: python -m pytest -q tests/test_market_replay.py tests/test_trading_journal.py tests/test_session_storage.py tests/test_live_contracts.py
+      - name: Synthetic dashboard example
+        run: python -m examples.live_first_market_replay
+      - name: Full repository regression
+        if: always()
+        run: python -m pytest -q
+  windows-replay:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt -r requirements-live-integration.txt
+      - run: python -m pytest -q tests/test_market_replay.py tests/test_trading_journal.py tests/test_session_storage.py
+      - run: python -m examples.live_first_market_replay
+  pinned-application:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    env:
+      GIT_AUTHOR_NAME: CI Fixture
+      GIT_AUTHOR_EMAIL: ci-fixture@example.invalid
+      GIT_COMMITTER_NAME: CI Fixture
+      GIT_COMMITTER_EMAIL: ci-fixture@example.invalid
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: journal
+      - uses: actions/checkout@v4
+        with:
+          ref: bd8106d8f66fdf4e1c55dc86564662b2a88f9bbf
+          path: integration
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Overlay replay, journal and recorder
+        run: |
+          cp journal/src/session_storage.py journal/src/session_storage_v1.sql journal/src/trading_journal.py journal/src/journal_csv.py journal/src/market_replay.py journal/src/blind_practice.py integration/src/
+          cp journal/tests/test_session_storage*.py journal/tests/test_trading_journal.py journal/tests/test_market_replay.py integration/tests/
+          mkdir -p integration/examples
+          cp journal/examples/live_first_market_replay.py integration/examples/
+      - run: python -m pip install -r requirements.txt -r requirements-live-integration.txt playwright
+        working-directory: integration
+      - name: Pinned compatibility
+        run: python -m pytest -q tests/test_market_replay.py tests/test_trading_journal.py tests/test_session_storage_integration.py tests/test_live_first_runtime.py
+        working-directory: integration

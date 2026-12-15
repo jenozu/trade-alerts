@@ -1,0 +1,15 @@
+//@version=5
+indicator("Signed SNR reference export (original formula)", overlay=false, precision=12)
+lookback = input.int(14, "Lookback Period", minval=1)
+bull_threshold = input.float(1.25, "Bullish Threshold", step=0.05)
+bear_threshold = input.float(-1.25, "Bearish Threshold", step=0.05)
+directional_move = close - close[lookback]
+atr_value = ta.atr(lookback)
+snr = directional_move / atr_value
+snrColor = snr > bull_threshold ? color.green : snr < bear_threshold ? color.red : color.gray
+plot(snr, title="SNR", color=snrColor, linewidth=2)
+plot(atr_value, title="ATR reference", display=display.data_window)
+plot(ta.tr(true), title="TR reference", display=display.data_window)
+hline(0, "Zero Line")
+hline(bull_threshold, "Bull Threshold", color=color.green, linestyle=hline.style_dashed)
+hline(bear_threshold, "Bear Threshold", color=color.red, linestyle=hline.style_dashed)
