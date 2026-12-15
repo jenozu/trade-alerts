@@ -1,7 +1,7 @@
 """Local, append-only Live First recorder. No trading calculations or provider calls."""
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 import json
 import os
@@ -14,8 +14,16 @@ from .live_contracts import (
     CONTRACT_TYPE, SCHEMA_VERSION, TIMEFRAMES, canonical_bytes, digest,
     same_metadata, source_namespace, utc, validate_candle,
     validate_event_sequence, validate_instrument, validate_record_event,
-    validate_snapshot, validate_snapshot_sequence, validate_snr, legacy_utc_4h_records,
+    validate_snapshot, validate_snapshot_sequence, validate_snr,
 )
+from . import live_contracts as _contracts
+
+# Read-only acceptance of UTC-aligned 4h records written before CME session
+# alignment. Contracts that predate session alignment have no such scope because
+# they accept those records natively (the pinned-application CI job runs this
+# recorder against them). Without the scope, verify() validates with the
+# contracts present, never more leniently than they do.
+legacy_utc_4h_records = getattr(_contracts, "legacy_utc_4h_records", nullcontext)
 
 SCHEMA = 1
 DEFAULT_DIRECTORY = Path("data/session-recordings")

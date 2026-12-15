@@ -9,7 +9,11 @@ from src.blind_practice import BlindPractice
 from src.market_replay import MarketReplay, ReplayError
 from src.session_storage import SessionStorage
 from src.trading_journal import TradingJournal
-from src.live_contracts import TIMEFRAMES, session_bucket
+from src.live_contracts import TIMEFRAMES
+try:
+    from src.live_contracts import session_bucket
+except ImportError:  # contracts before CME session alignment (pinned-application CI job)
+    session_bucket = None
 from datetime import datetime
 from tests.fixtures.live_first.generate import instrument
 
@@ -69,7 +73,7 @@ def test_all_timeframes_are_publication_gated(tmp_path):
         store.start_session(sid,instrument(),"2026-12-10",at(-1))
         for tf,n in TIMEFRAMES.items():
             offset = -60*n
-            if tf == "4h":  # 4h candles open on a CME session boundary (02:00 ET here)
+            if tf == "4h" and session_bucket:  # CME session boundary (02:00 ET here)
                 offset = int((session_bucket("4h", datetime.fromisoformat(at(offset)))[0]
                               - datetime.fromisoformat(T)).total_seconds())
             c = bar(offset,20000,20002,19998,20001,tf=tf)

@@ -518,8 +518,12 @@ def test_contract_change_drops_the_seed_and_never_reuses_it():
 
 def test_legacy_utc_4h_records_are_read_only_compatible(tmp_path):
     from src.live_contracts import legacy_utc_4h_records
+    from src import session_storage
     from src.session_storage import SessionStorage
     from tests.fixtures.live_first.generate import instrument as synthetic_instrument
+    # The recorder's fallback exists only for contracts that predate session
+    # alignment; with the current contracts it must be the real scope.
+    assert session_storage.legacy_utc_4h_records is legacy_utc_4h_records
     legacy = dict(candle4h(datetime(2026, 12, 10, 8, tzinfo=UTC), datetime(2026, 12, 10, 12, tzinfo=UTC)),
                   instrument=synthetic_instrument())
     old_reading = reading(datetime(2026, 12, 10, 8, tzinfo=UTC), datetime(2026, 12, 10, 12, tzinfo=UTC),
