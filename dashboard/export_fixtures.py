@@ -48,6 +48,8 @@ def export():
     for key in ("ready","no_analysis"):
         s = json.loads((ROOT.parent/"tests"/"fixtures"/"live_first"/(key+".json")).read_text(encoding="utf-8"))
         publish(key,key.replace("_"," "),s)
+    from dashboard.context_fixtures import export_context_fixtures
+    export_context_fixtures(OUT, manifest)
     (OUT/"manifest.json").write_text(json.dumps(manifest),encoding="utf-8")
 
 if __name__ == "__main__":
