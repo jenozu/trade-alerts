@@ -106,6 +106,7 @@ def test_batched_trades():
 
 def test_rest_authority_and_visibility():
     s = store()
+    s.ingest(*quote(T))  # stream observed from the start of the minute
     s.ingest(*trade(T, 102))
     receipt = T + MINUTE + timedelta(seconds=2)
     s.reconcile([bar(T), bar(T)], start=T, end=T+MINUTE, received=receipt)
@@ -345,6 +346,7 @@ def test_boundary_late_prints_complete_the_closed_preview_check():
     # local minute turned over. They are still dropped from the live provisional
     # candle and from freshness, but they complete the closed minute's preview.
     s = store()
+    s.ingest(*quote(T))
     for second, p in ((1, 100), (30, 101)):
         target, args, _ = trade(T + timedelta(seconds=second), p)
         s.ingest(target, args, T + timedelta(seconds=second, milliseconds=200))
@@ -364,6 +366,7 @@ def test_boundary_late_prints_complete_the_closed_preview_check():
 
 def test_preview_difference_field_and_tie_order_counts():
     s = store()
+    s.ingest(*quote(T))
     # Two prints share the final exchange timestamp; arrival order picks 101.
     for p, ms in ((100, 100), (102, 200), (101, 300)):
         stamp = T + timedelta(seconds=10 if p == 100 else 50)
@@ -378,3 +381,22 @@ def test_preview_difference_field_and_tie_order_counts():
     target, args, _ = trade(T + timedelta(seconds=59), 100)
     s.ingest(target, args, T + MINUTE + timedelta(milliseconds=500))
     assert s.boundary_late == 0 and s.boundary_trades == {}
+
+
+def test_minute_in_which_stream_started_is_not_compared():
+    # Observed live: the first minute after (re)connecting differed in its open,
+    # because prints before the stream started were never received.
+    s = store()
+    target, args, _ = trade(T + timedelta(seconds=20), 101)
+    s.ingest(target, args, T + timedelta(seconds=20, milliseconds=200))
+    target, args, _ = trade(T + MINUTE + timedelta(seconds=1), 101)
+    s.ingest(target, args, T + MINUTE + timedelta(seconds=1, milliseconds=200))
+    receipt = T + 2 * MINUTE + timedelta(seconds=2)
+    s.reconcile([dict(t=iso(T), o=100, h=101, l=100, c=101, v=2),
+                 dict(t=iso(T + MINUTE), o=101, h=101, l=101, c=101, v=1)],
+                start=T, end=T + 2 * MINUTE, received=receipt)
+    assert s.preview_partial_minutes == 1
+    assert (s.preview_checks, s.preview_differences) == (1, 0)
+    assert [b["open"] for b in s.completed(receipt)] == [100, 101]
+    s.clear_stream()
+    assert s.stream_started is None

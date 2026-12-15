@@ -291,7 +291,8 @@ class CandleStore:
         self.quote_count = self.trade_count = 0
         self.preview_checks = self.preview_differences = 0
         # Count-only diagnostics for preview/REST differences (no prices exposed).
-        self.boundary_late = self.preview_tie_order_differences = 0
+        self.boundary_late = self.preview_tie_order_differences = self.preview_partial_minutes = 0
+        self.stream_started = None
         self.preview_field_differences = dict.fromkeys(("open", "high", "low", "close"), 0)
         self.closed_previews = {}
         self.boundary_trades = {}
@@ -300,6 +301,7 @@ class CandleStore:
         self.trades.clear()
         self.closed_previews.clear()
         self.boundary_trades.clear()
+        self.stream_started = None
         self.preview_start = None
         self.last_trade = self.last_quote = self.last_event = None
         self.last_trade_time = self.last_quote_time = None
@@ -313,6 +315,8 @@ class CandleStore:
         if not isinstance(args, list) or len(args) != 2:
             raise FeedError("invalid_event_shape")
         cid, data = args
+        if self.stream_started is None:
+            self.stream_started = received
         if cid != self.instrument["contract_id"]:
             self.mismatches += 1
             return
@@ -394,6 +398,11 @@ class CandleStore:
         if self.preview_start is None or self.preview_start + MINUTE > as_of or not self.trades:
             return
         if self.preview_start in self.bars or self.preview_start in self.closed_previews:
+            return
+        if self.stream_started is None or self.preview_start < self.stream_started:
+            # The stream (re)started inside this minute: earlier prints were never
+            # observed, so the preview is partial and is not compared with REST.
+            self.preview_partial_minutes += 1
             return
         self.closed_previews[self.preview_start] = [(k[0], r, k[1]) for k, r in self.trades.items()]
         if len(self.closed_previews) > 60:
@@ -654,6 +663,7 @@ class ConnectionManager:
                     preview_field_differences=dict(self.store.preview_field_differences) if self.store else {},
                     boundary_late=self.store.boundary_late if self.store else 0,
                     preview_tie_order_differences=self.store.preview_tie_order_differences if self.store else 0,
+                    preview_partial_minutes=self.store.preview_partial_minutes if self.store else 0,
                     quotes=self.store.quote_count if self.store else 0,
                     trades=self.store.trade_count if self.store else 0,
                     late=self.store.late if self.store else 0,
