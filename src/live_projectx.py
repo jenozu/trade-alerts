@@ -261,6 +261,17 @@ def ohlc(prints):
     return prices[0], max(prices), min(prices), prices[-1]
 
 
+def tie_order_explains(prints, preview, final):
+    # True when only open/close differ and each REST value is a price printed at
+    # the same exchange timestamp as the preview's first/last print: prints with
+    # equal timestamps have no documented sequence, so arrival order is a guess.
+    if preview[1:3] != final[1:3]:
+        return False
+    first, last = min(t for t, _, _ in prints), max(t for t, _, _ in prints)
+    return (final[0] in {p for t, _, p in prints if t == first}
+            and final[3] in {p for t, _, p in prints if t == last})
+
+
 class CandleStore:
     """REST-authoritative completed candles; trade-only provisional OHLC."""
     def __init__(self, instrument, *, known_closed_gaps=(), max_bars=60000):
@@ -280,7 +291,7 @@ class CandleStore:
         self.quote_count = self.trade_count = 0
         self.preview_checks = self.preview_differences = 0
         # Count-only diagnostics for preview/REST differences (no prices exposed).
-        self.boundary_late = self.preview_differences_explained_by_late = 0
+        self.boundary_late = self.preview_tie_order_differences = 0
         self.preview_field_differences = dict.fromkeys(("open", "high", "low", "close"), 0)
         self.closed_previews = {}
         self.boundary_trades = {}
@@ -351,7 +362,10 @@ class CandleStore:
             self.late += 1
             if start == minute(received) - MINUTE and start not in self.bars:
                 # A print of the previous minute delivered after the local minute
-                # turned over. Kept aside only to diagnose preview/REST differences.
+                # turned over (observed live: ~115 of 116 late prints, the final
+                # prints of almost every minute). It never changes the current
+                # provisional candle or freshness; it completes the closed minute's
+                # preview so the preview/REST check compares like with like.
                 self.boundary_late += 1
                 self.boundary_trades.setdefault(start, []).append((t, received, p))
                 while len(self.boundary_trades) > 60:
@@ -440,13 +454,14 @@ class CandleStore:
             if prints is not None:
                 self.preview_checks += 1
                 final = tuple(c[k] for k in ("open", "high", "low", "close"))
+                prints = prints + late
                 preview = ohlc(prints)
                 if preview != final:
                     self.preview_differences += 1
                     for name, a, b in zip(self.preview_field_differences, preview, final):
                         self.preview_field_differences[name] += a != b
-                    if late and ohlc(prints + late) == final:
-                        self.preview_differences_explained_by_late += 1
+                    if tie_order_explains(prints, preview, final):
+                        self.preview_tie_order_differences += 1
             self.bars.setdefault(t, c)
 
     def completed(self, as_of):
@@ -638,7 +653,7 @@ class ConnectionManager:
                     preview_differences=self.store.preview_differences if self.store else 0,
                     preview_field_differences=dict(self.store.preview_field_differences) if self.store else {},
                     boundary_late=self.store.boundary_late if self.store else 0,
-                    preview_differences_explained_by_late=self.store.preview_differences_explained_by_late if self.store else 0,
+                    preview_tie_order_differences=self.store.preview_tie_order_differences if self.store else 0,
                     quotes=self.store.quote_count if self.store else 0,
                     trades=self.store.trade_count if self.store else 0,
                     late=self.store.late if self.store else 0,

@@ -340,9 +340,10 @@ def test_naive_rest_timestamp_rejected():
         s.reconcile([raw], start=T, end=T+MINUTE, received=T+MINUTE)
 
 
-def test_boundary_late_prints_diagnose_preview_difference():
-    # A print of minute T delivered after the local minute turned over is dropped
-    # from the preview; the diagnostics show it explains the REST difference.
+def test_boundary_late_prints_complete_the_closed_preview_check():
+    # Observed live: the final prints of a minute are often delivered after the
+    # local minute turned over. They are still dropped from the live provisional
+    # candle and from freshness, but they complete the closed minute's preview.
     s = store()
     for second, p in ((1, 100), (30, 101)):
         target, args, _ = trade(T + timedelta(seconds=second), p)
@@ -350,11 +351,30 @@ def test_boundary_late_prints_diagnose_preview_difference():
     target, args, _ = trade(T + timedelta(seconds=59, milliseconds=900), 99)
     s.ingest(target, args, T + MINUTE + timedelta(milliseconds=300))
     assert s.late == 1 and s.boundary_late == 1
+    assert s.last_trade_time == T + timedelta(seconds=30)
     preview = s.provisional(T + timedelta(seconds=59))
     assert (preview["low"], preview["close"]) == (100, 101)
-    s.reconcile([dict(t=iso(T), o=100, h=101, l=99, c=99, v=3)], start=T, end=T + MINUTE,
-                received=T + MINUTE + timedelta(seconds=2))
-    assert (s.preview_checks, s.preview_differences) == (1, 1)
-    assert s.preview_field_differences == dict(open=0, high=0, low=1, close=1)
-    assert s.preview_differences_explained_by_late == 1
+    assert s.provisional(T + MINUTE + timedelta(seconds=1)) is None
+    receipt = T + MINUTE + timedelta(seconds=2)
+    s.reconcile([dict(t=iso(T), o=100, h=101, l=99, c=99, v=3)], start=T, end=T + MINUTE, received=receipt)
+    assert (s.preview_checks, s.preview_differences) == (1, 0)
+    assert s.completed(receipt)[0]["close"] == 99 and s.completed(receipt)[0]["completed"]
     assert s.boundary_trades == {} and s.closed_previews == {}
+
+
+def test_preview_difference_field_and_tie_order_counts():
+    s = store()
+    # Two prints share the final exchange timestamp; arrival order picks 101.
+    for p, ms in ((100, 100), (102, 200), (101, 300)):
+        stamp = T + timedelta(seconds=10 if p == 100 else 50)
+        target, args, _ = trade(stamp, p)
+        s.ingest(target, args, stamp + timedelta(milliseconds=ms))
+    receipt = T + MINUTE + timedelta(seconds=2)
+    s.reconcile([dict(t=iso(T), o=100, h=102, l=100, c=102, v=3)], start=T, end=T + MINUTE, received=receipt)
+    assert (s.preview_checks, s.preview_differences) == (1, 1)
+    assert s.preview_field_differences == dict(open=0, high=0, low=0, close=1)
+    assert s.preview_tie_order_differences == 1
+    # Boundary prints for a minute REST already finalised are not kept.
+    target, args, _ = trade(T + timedelta(seconds=59), 100)
+    s.ingest(target, args, T + MINUTE + timedelta(milliseconds=500))
+    assert s.boundary_late == 0 and s.boundary_trades == {}
