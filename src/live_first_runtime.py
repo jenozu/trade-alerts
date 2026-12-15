@@ -12,7 +12,7 @@ from src.live_contracts import (TIMEFRAMES, utc, validate_candle_series,
     validate_candle, validate_instrument, validate_snapshot, same_metadata,
     source_namespace, canonical_bytes)
 from src.live_first_analysis import ContinuousAnalysis
-from src.contextual_runtime import contextual_display, diagnostic_only_feed
+from src.contextual_runtime import contextual_display, diagnostic_only_feed, observation_feed
 from src.signed_snr import build_multitimeframe_signed_snr, PERIOD as SNR_PERIOD
 from structure import load_strategy_config
 from sessions import load_sessions_config
@@ -188,7 +188,7 @@ class Orchestrator:
                 return
             # On recovery, retain immutable history but do not advance a stale
             # scenario through a discontinuity. Warm up a separate dataset.
-            if self.was_blocked and self.engine is not None and self.last_cutoff is not None:
+            if self.was_blocked and not diagnostic_only and self.engine is not None and self.last_cutoff is not None:
                 prior=self.prefix
                 self._new_engine(inst,key,feed['max_completed_age_seconds'])
                 self.prefix=prior
@@ -232,7 +232,9 @@ class Orchestrator:
                         known_closed_gaps_by_timeframe=gaps)
                 ready=not diagnostic_only and all(r["availability"]=="available" for r in snr["completed"].values())
                 # Nonfinal catch-up prefixes are not current market state.
-                connection="connected" if ready and final else "disconnected"
+                observation = observation_feed(view, dict(as_of_utc=at.isoformat(), instrument=inst,
+                    last_completed_candle=part[-1] if part else None), mode=self.mode) if final else None
+                connection="connected" if ready and final and observation["freshness"]=="fresh" else "disconnected"
                 s=self.engine.update(part,as_of_utc=at.isoformat(),connection=connection,
                     provisional=p,signed_snr=snr['completed'],snr_instrument=inst,
                     analysis_at_utc=max(at,datetime.now(UTC)).isoformat(),
