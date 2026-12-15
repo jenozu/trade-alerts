@@ -69,3 +69,25 @@ PR24 vs PR34 identical signed_snr.py blob 82378d5cdab43957774f3676256b31fe93f3ed
 |src/market_state.py|_confluence_snapshot,_status,build_market_state projection (203–265,400–440)|STR-4/6|new probes pending|top-ten confluence truncation; strongest side projected, possible old boundaries F-011|full tests|
 
 |src/live_contracts.py|remaining 1–147 and 449–end: canonical JSON, digest, identity, instrument and tick validation, sequence/revision, visible publications, drawing export, risk, recorder event/sequence|CON-1–3,PROV-2, recording/replay/security (later batches)|original contract tests not inspected|detached validation, strict metadata, same-session monotonic publication and revision lineage; topstep pure export and fresh gate; risk Decimal USD; recorder explicitly resolves event references separately|JSON schema parity, recorder reference enforcement, independent contract adversarial tests|
+
+
+## Batch 3/4 initial source inspection at pinned PR34 027108f2ab62acfc59a7cb6c97bf6b51968882ec
+| Path | Symbols / lines | Coverage | Result / remaining |
+|---|---|---|---|
+|src/session_storage.py|1–230,231–363,421–709; snapshot append partially reviewed (output truncated)|B3 recording, recovery, causal reads, export|SQLite WAL/FULL, lock, transactional append, digest checks, immutable triggers, receipt visibility, exact bundle refs; F-013; finish snapshot append and existing tests|
+|src/session_storage_v1.sql|full|B3 schema|unique IDs/sequence/revisions, FK/indexes, explicit active sessions and gaps|
+|src/trading_journal.py|full|B3 manual/import, Decimal FIFO, risk, corrections, association|unknown fees propagate, FIFO partial allocation, actual/replay separation, F-014; S-005|
+|src/journal_csv.py|full|B3 import|explicit mapping, exact contract, ambiguous DST rejected, duplicate identity and atomic import; raw row retained (privacy review)|
+|src/performance_analytics.py|1–325,377–527,528–575 excerpt|B3/4 finance, cutoff, cohort/equity, excursions|F-015, conservative bounds, unknown net and coverage, entry cohort vs exit-period distinctions; remaining 326–376 and tests|
+|src/market_replay.py|full|B4 replay|sequence+publication cursor, blind hides analysis, explicit reveal, synthetic-only; event availability used|
+|src/blind_practice.py|1–501|B4 simulator|checkpoint transactions, no rewound edits, sticky hindsight, order model, uncertainty blocks, F-016|
+|src/trading_coach.py|full|B4 coaching|decision snapshot association not user awareness, plan timing, explicit review scopes, immutable reviews, deterministic assessments; education implementation pending|
+|src/coach_replay.py|full|B4 coach adapter|explicit post-practice reveal, attempt provenance, S-005; original tests partial|
+|src/dashboard_workspace.py|540–588,775–825|B3/5/6|manual simulator edit guard, optimistic record revision, synthetic-only recorder, no-store/bounded POST; full integration/security pending|
+|src/dashboard_practice.py|71–237|B4/5|dedicated synthetic directory, filtered projection, explicit finish, seek guard; routes/browser pending|
+|tests/test_session_storage.py|1–180|B3|immutability, idempotence, revisions, rollback, gap/cross-contract; remainder pending|
+|tests/test_trading_journal.py|1–170|B3|long/short, partial fills, missing fee, correction, category and snapshot cutoff|
+|tests/test_market_replay.py|1–115|B4|blind/sequence/speed/review tests; remaining pending|
+|tests/test_coach_replay.py|1–115 (full if shorter)|B4|explicit reveal, ambiguity, unverified manual fill guard; correction case missing|
+|tests/test_performance_analytics.py|1–115|B3/4|equity, partial exits, unknown fees, cutoff and plans; remainder pending|
+|trade-brain 5144e84397756e56b7293ab0cb454ef09edaf6df / 20-Architecture/Trading Coach and Session Review.md|full|B3/4|original requirements for capture, no provider storage without permission, actual fills, scale-out excursions, separate hindsight, educational evidence|
