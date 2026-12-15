@@ -1,0 +1,80 @@
+"""Actual loopback backend + React, real orchestrator, synthetic source only."""
+from threading import Thread, Event
+from time import perf_counter
+from urllib.request import urlopen
+import json
+import uvicorn
+from playwright.sync_api import sync_playwright
+from src import live_first_app
+from tests.test_contextual_runtime import short_source
+
+# Only the market observation source is controlled. No API route mocks, no
+# synthetic snapshot/sidecar injection, no real provider or recording.
+source=short_source()
+advance=Event()
+first=True
+original_step=source.step
+def controlled_step():
+    global first
+    if first or advance.is_set():
+        first=False
+        advance.clear()
+        original_step()
+source.step=controlled_step
+live_first_app.Synthetic=lambda:source
+app=live_first_app.create_app(interval=.2)
+server=uvicorn.Server(uvicorn.Config(app,host="127.0.0.1",port=8767,log_level="warning"))
+thread=Thread(target=server.run,daemon=True)
+thread.start()
+url="http://127.0.0.1:8767"
+try:
+    with sync_playwright() as p:
+        browser=p.chromium.launch()
+        page=browser.new_page()
+        requests=[]
+        page.on("request",lambda r:requests.append(r.url))
+        started=perf_counter()
+        page.goto(url,wait_until="domcontentloaded",timeout=120000)
+        panel=page.get_by_role("region",name="Independent contextual levels")
+        panel.wait_for(timeout=120000)
+        initial_ms=(perf_counter()-started)*1000
+        assert "Developing" in panel.get_by_test_id("context-premarket").inner_text()
+        assert "Completed" in panel.get_by_test_id("context-london").inner_text()
+        assert page.get_by_role("heading",name="NO ANALYSIS",exact=True).count()==1
+        assert "WARMING UP" in page.get_by_role("button",name="SNR 4h").inner_text()
+        assert page.get_by_text("No scenario supplied.",exact=True).count()==2
+        assert page.get_by_role("button",name="Export synthetic levels").is_disabled()
+        assert page.locator(".legend [data-drawing-id]").count()==8
+        ids=page.locator(".legend [data-drawing-id]").evaluate_all("es=>es.map(e=>e.dataset.drawingId)")
+        assert len(set(ids))==8
+        assert any("/api/state" in r for r in requests) and not any("/fixtures/" in r for r in requests)
+        with urlopen(url+"/api/state") as response:
+            env=json.load(response)
+        assert env["display"]["contextual_levels"]["fresh"]
+        assert env["display"]["contextual_levels"]["snapshot_id"]==env["bundle"]["snapshot"]["snapshot_id"]
+        assert env["display"]["contextual_levels"]["as_of_utc"]==env["bundle"]["snapshot"]["as_of_utc"]
+        assert "contextual_levels" not in env["bundle"]
+        # Four controlled 30s increments from 09:28 to 09:30. Wait for the
+        # actual publication on each step rather than sleeping blindly.
+        update_ms=[]
+        for _ in range(4):
+            before=env["bundle"]["snapshot"]["snapshot_id"]
+            start=perf_counter()
+            advance.set()
+            page.wait_for_function("""async id=>{
+              const r=await fetch('/api/state',{cache:'no-store'});const e=await r.json();
+              return e.bundle&&e.bundle.snapshot.snapshot_id!==id&&e.status!=='updating';
+            }""",arg=before,timeout=120000)
+            with urlopen(url+"/api/state") as response: env=json.load(response)
+            update_ms.append((perf_counter()-start)*1000)
+        from playwright.sync_api import expect
+        expect(panel.get_by_test_id("context-premarket")).to_contain_text("Completed",timeout=10000)
+        expect(panel.get_by_test_id("context-overnight")).to_contain_text("Completed")
+        assert page.locator(".legend [data-drawing-id]").evaluate_all("es=>es.map(e=>e.dataset.drawingId)")==ids
+        assert page.locator("svg.chart").get_by_text("Entry zone",exact=True).count()==0
+        page.screenshot(path="contextual-runtime-dashboard.png",full_page=True)
+        print("CONTEXT_BROWSER_METRICS",json.dumps(dict(initial_ms=initial_ms,update_ms=update_ms)))
+        browser.close()
+finally:
+    server.should_exit=True
+    thread.join(timeout=15)
