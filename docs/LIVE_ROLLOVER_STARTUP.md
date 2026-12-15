@@ -95,7 +95,10 @@ bar's TR is high - low). From `src/signed_snr.py`:
 - In rollover mode the signed SNR is additionally seeded from the same contract's
   verified history before the observation start, so all six timeframes are
   available from the first view; the table and dates below describe the
-  unseeded behaviour (seed unavailable or refused).
+  unseeded behaviour (seed unavailable or refused). Holiday closures in the seed
+  window come from a reviewed file (`--seed-closures`, Windows
+  `-SeedClosures config\live_seed_closures.MNQH27.json`); without it the seed
+  starts after the latest holiday.
 
 | Timeframe | Bars needed | Market time needed | Status at 2026-12-14 19:10 ET |
 |---|---|---|---|

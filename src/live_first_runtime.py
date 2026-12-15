@@ -120,14 +120,17 @@ def seed_inputs(frames, closures, seed, instrument, cutoff):
     and the close lookback; it is never published as chart candles or given to
     the structure engine. It must end at a CME session open S, every seed bar
     must close by S, and live bars must open at or after S (no overlap, no
-    duplicate). Gaps inside the seed are provider no-trade intervals verified by
-    the adapter; the seed-to-live junction is classified only when the live
-    frame starts exactly at S. Any other gap stays unknown and blocks SNR.
+    duplicate). The adapter lists every gap it explained (schedule, reviewed
+    closure or bounded no-trade run); the listed set must equal the seed's
+    actual gaps (plus the trailing interval to S), so an unlisted gap is refused
+    rather than approved. The seed-to-live junction is classified only when the
+    live frame starts exactly at S. Any other gap stays unknown and blocks SNR.
     Returns (candles_by_tf, gaps_by_tf); without a seed, inputs are unchanged.
     """
     if seed is None:
         return frames, closures
-    if set(seed) != {"start_utc", "end_utc", "candles"} or set(seed["candles"]) != set(TIMEFRAMES):
+    if (set(seed) != {"start_utc", "end_utc", "candles", "explained_gaps", "diagnostics"}
+            or set(seed["candles"]) != set(TIMEFRAMES) or set(seed["explained_gaps"]) != set(TIMEFRAMES)):
         raise ValueError("invalid_seed")
     begin, end = stamp(seed["start_utc"]), stamp(seed["end_utc"])
     if not is_session_open(end):
@@ -144,8 +147,12 @@ def seed_inputs(frames, closures, seed, instrument, cutoff):
         live = frames[tf]
         if live and stamp(live[0]["open_utc"]) < end:
             raise ValueError("seed_overlaps_observation")
+        trailing = [(bars[-1]["close_utc"], seed["end_utc"])] if bars and stamp(bars[-1]["close_utc"]) < end else []
+        listed = {(stamp(a), stamp(b)) for a, b in seed["explained_gaps"][tf]}
+        if listed != {(stamp(a), stamp(b)) for a, b in list(inner) + trailing}:
+            raise ValueError("unexplained_seed_gap")
         junction = []
-        if bars and live and stamp(live[0]["open_utc"]) == end and stamp(bars[-1]["close_utc"]) < end:
+        if trailing and live and stamp(live[0]["open_utc"]) == end:
             junction = [(bars[-1]["close_utc"], live[0]["open_utc"])]
         out[tf] = list(bars) + list(live)
         gaps[tf] = list(inner) + junction + list(closures[tf])

@@ -13,6 +13,9 @@
                          and a reviewed -ApprovedGaps closure file (see docs).
                          Optional -RolloverStart <reviewed JSON> starts history at the
                          verified contract roll (docs\LIVE_ROLLOVER_STARTUP.md).
+                         Optional -SeedClosures <reviewed JSON> lists holiday closures
+                         before the roll for the signed SNR seed
+                         (docs\LIVE_FIRST_SNR_REMEDIATION.md).
 .EXAMPLE
   .\scripts\windows\Start-TradeAlerts.ps1
 .EXAMPLE
@@ -24,6 +27,7 @@ param(
     [ValidateSet('sim', 'live')][string]$Subscription,
     [string]$ApprovedGaps,
     [string]$RolloverStart,
+    [string]$SeedClosures,
     [int]$Port = 8765,
     [switch]$Build,
     [switch]$NoBrowser,
@@ -55,6 +59,11 @@ if ($Mode -eq 'live') {
     if ($RolloverStart) {
         if (-not (Test-Path $RolloverStart)) { Fail "rollover start record not found: $RolloverStart" }
         $appArgs += @('--rollover-start', (Resolve-Path $RolloverStart).Path)
+    }
+    if ($SeedClosures) {
+        if (-not $RolloverStart) { Fail '-SeedClosures requires -RolloverStart.' }
+        if (-not (Test-Path $SeedClosures)) { Fail "seed closure file not found: $SeedClosures" }
+        $appArgs += @('--seed-closures', (Resolve-Path $SeedClosures).Path)
     }
 }
 

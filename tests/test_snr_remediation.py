@@ -265,6 +265,60 @@ def test_seed_is_built_from_traded_minutes_and_must_match_native_bars():
     assert trimmed["candles"]["1m"] == seed["candles"]["1m"][-20:] and len(seed["candles"]["1m"]) > 20
 
 
+def test_simultaneous_omissions_are_never_silently_approved():
+    """An interval missing from BOTH the 1m and the native history agrees with
+    itself, so the cross-check alone cannot see it. It must be explained."""
+    start, end = et(2026, 12, 8, 18), et(2026, 12, 10, 18)      # Tue and Wed sessions
+    rows = thin_session_rows(start, 2)
+    received = end + timedelta(minutes=5)
+    def seed_without(lo, hi, closures=()):
+        kept = [r for r in rows if not lo <= datetime.fromisoformat(r["open_utc"]) < hi]
+        return build_snr_seed(inst(), provider_rows(kept), {tf: native(kept, tf) for tf in NATIVE_UNITS},
+                              start, end, received, 500, closures)
+    full = seed_without(end, end)
+    assert full["start_utc"] == start.isoformat() and full["diagnostics"]["longest_no_trade_minutes"] == 1
+    # A 2h hole in both histories mid-session: unexplained, so the seed restarts at
+    # the next session open, as for a disagreement.
+    hole = seed_without(et(2026, 12, 9, 3), et(2026, 12, 9, 5))
+    assert hole["start_utc"] == et(2026, 12, 9, 18).isoformat()
+    assert all(datetime.fromisoformat(c["open_utc"]) >= et(2026, 12, 9, 18) for v in hole["candles"].values() for c in v)
+    # The same hole in the last session leaves nothing verified: refused.
+    with pytest.raises(FeedError, match="snr_seed_cross_check_failed"):
+        seed_without(et(2026, 12, 10, 3), et(2026, 12, 10, 5))
+    # A short no-trade run is accepted, bounded and reported, never silent.
+    short = seed_without(et(2026, 12, 9, 3), et(2026, 12, 9, 3, 50))
+    assert short["start_utc"] == start.isoformat()
+    assert 50 <= short["diagnostics"]["longest_no_trade_minutes"] <= 52   # hole plus adjacent thin minutes
+    assert short["diagnostics"]["no_trade_runs"] > 0
+    # Holiday early close: explained only by a reviewed closure.
+    early = (et(2026, 12, 9, 13), et(2026, 12, 9, 18))
+    assert seed_without(*early)["start_utc"] == et(2026, 12, 9, 18).isoformat()
+    reviewed = seed_without(*early, closures=[[early[0].isoformat(), early[1].isoformat()]])
+    assert reviewed["start_utc"] == start.isoformat() and reviewed["diagnostics"]["reviewed_closures"] == 1
+    # Every listed gap is a real gap of the seed (or the interval to the seed end).
+    for tf, bars in reviewed["candles"].items():
+        inner = validate_candle_series(bars, inst(), tf, received.isoformat())
+        trailing = [(bars[-1]["close_utc"], end.isoformat())] if bars[-1]["close_utc"] != end.isoformat() else []
+        assert [tuple(p) for p in reviewed["explained_gaps"][tf]] == inner + trailing
+    # History that stops mid-session before the seed end: the interval to the end
+    # is unexplained and the seed is refused.
+    with pytest.raises(FeedError, match="snr_seed_cross_check_failed"):
+        seed_without(et(2026, 12, 10, 9), end)
+
+
+def test_seed_inputs_refuse_gaps_the_adapter_did_not_explain():
+    seed, frames, closures, cutoff, obs = seeded_case()
+    dropped = deepcopy(seed); del dropped["candles"]["1h"][3]          # a new hole in a seed series
+    with pytest.raises(ValueError, match="unexplained_seed_gap"):
+        seed_inputs(frames, closures, dropped, inst(), cutoff)
+    unlisted = deepcopy(seed); unlisted["explained_gaps"]["4h"] = unlisted["explained_gaps"]["4h"][1:]
+    with pytest.raises(ValueError, match="unexplained_seed_gap"):
+        seed_inputs(frames, closures, unlisted, inst(), cutoff)
+    extra = deepcopy(seed); extra["explained_gaps"]["5m"].append([obs.isoformat(), (obs + M).isoformat()])
+    with pytest.raises(ValueError, match="unexplained_seed_gap"):
+        seed_inputs(frames, closures, extra, inst(), cutoff)
+
+
 def seeded_case():
     pre_open, obs = et(2026, 12, 9, 18), et(2026, 12, 13, 18)
     pre = thin_session_rows(pre_open, 2)                 # Wed, Thu sessions (Fri session absent)
@@ -390,6 +444,13 @@ def test_seed_failure_never_blocks_the_feed():
 def test_seed_settings_are_explicit_and_rollover_only():
     with pytest.raises(ValueError):
         ConnectionManager(MockREST(lambda: FIRST, []), snr_seed_days=5)
+    with pytest.raises(ValueError):   # reviewed closures only with a seed
+        ConnectionManager(MockREST(lambda: FIRST, []),
+                          snr_seed_closures=[[et(2026, 11, 26, 13).isoformat(), et(2026, 11, 26, 18).isoformat()]])
+    with pytest.raises(ValueError):   # closure intervals are validated
+        ConnectionManager(MockREST(lambda: FIRST, []), snr_seed_days=5,
+                          rollover_start=dict(contract_id=CID, history_start_utc=MOCK_START.isoformat()),
+                          snr_seed_closures=[[et(2026, 11, 26, 18).isoformat(), et(2026, 11, 26, 13).isoformat()]])
     with pytest.raises(ValueError):
         ConnectionManager(MockREST(lambda: FIRST, []), snr_seed_days=5, snr_seed_max_bars=14,
                           rollover_start=dict(contract_id=CID, history_start_utc=MOCK_START.isoformat()))
@@ -431,3 +492,115 @@ def test_runtime_uses_seed_for_snr_only_and_publishes_post_observation_candles()
     s = Synthetic(); s.step(); sv = dict(s.view(), snr_seed=v["snr_seed"])
     synthetic.consume(sv)
     assert synthetic.last_error == "seed_provider_only"
+
+
+def test_contract_change_drops_the_seed_and_never_reuses_it():
+    src = SeededMock()
+    src.step()
+    assert src.view()["snr_seed"] is not None
+    old = src.manager.store
+    other = dict(id="CON.F.US.MNQ.H27", name="MNQH27", symbolId="F.US.MNQ", activeContract=True,
+                 tickSize=.25, tickValue=.5)
+    src.rest.search_contracts = lambda **kw: [other]
+    src.elapsed += 301          # next contract discovery
+    src.manager.next_discover = 0
+    src.manager.retry_at = 0
+    src.manager._close_hub(); src.manager.connection = "disconnected"
+    src.step()
+    assert src.manager.store is not old and src.manager.store.snr_seed is None
+    assert src.manager.reason == "rollover_start_contract_mismatch"   # the reviewed start is MNQZ26 only
+    n = len(src.rest.requests)
+    src.step()
+    assert len(src.rest.requests) == n                                  # nothing fetched for the new contract
+
+
+# ---- Backward compatibility with legacy UTC-aligned 4h records ------------------
+
+def test_legacy_utc_4h_records_are_read_only_compatible(tmp_path):
+    from src.live_contracts import legacy_utc_4h_records
+    from src.session_storage import SessionStorage
+    from tests.fixtures.live_first.generate import instrument as synthetic_instrument
+    legacy = dict(candle4h(datetime(2026, 12, 10, 8, tzinfo=UTC), datetime(2026, 12, 10, 12, tzinfo=UTC)),
+                  instrument=synthetic_instrument())
+    old_reading = reading(datetime(2026, 12, 10, 8, tzinfo=UTC), datetime(2026, 12, 10, 12, tzinfo=UTC),
+                          history=[dict(candle_utc="2026-12-10T04:00:00+00:00",
+                                        available_at_utc="2026-12-10T08:00:00+00:00", value=-1.5)])
+    at = "2026-12-10T12:00:00+00:00"
+    for check in (lambda: validate_candle(legacy), lambda: validate_snr(old_reading, at)):
+        with pytest.raises(ContractError):      # live/new data paths stay session aligned
+            check()
+        with legacy_utc_4h_records():
+            check()
+    with legacy_utc_4h_records():
+        # Only the exact legacy shape: a UTC open with a nominal 4h close.
+        with pytest.raises(ContractError):
+            validate_candle(dict(legacy, close_utc="2026-12-10T11:00:00+00:00"))
+        with pytest.raises(ContractError):
+            validate_candle(dict(legacy, open_utc="2026-12-10T09:00:00+00:00", close_utc="2026-12-10T13:00:00+00:00"))
+        # Session-aligned records remain valid in the same audit.
+        validate_candle(dict(candle4h(et(2026, 12, 15, 14), et(2026, 12, 15, 17)), instrument=synthetic_instrument()))
+    # A ledger recorded before the change (written under the legacy convention)
+    # still audits and replays; new appends of the legacy shape are refused.
+    with SessionStorage(tmp_path) as store:
+        store.start_session("legacy", synthetic_instrument(), "2026-12-10", "2026-12-10T07:00:00+00:00")
+        with legacy_utc_4h_records():
+            store.append_candle("legacy", legacy, available_at_utc=at)
+        assert store.verify("legacy")["events"] == 1
+        assert store.candles_at("legacy", at, timeframe="4h") == [legacy]
+        with pytest.raises(ContractError):
+            store.append_candle("legacy", dict(legacy, open_utc="2026-12-10T04:00:00+00:00",
+                                               close_utc="2026-12-10T08:00:00+00:00",
+                                               available_at_utc="2026-12-10T08:00:00+00:00",
+                                               received_at_utc="2026-12-10T08:00:00+00:00"),
+                                available_at_utc=at)
+
+# ---- Near-threshold classification ---------------------------------------------
+
+def pine_direction(value):
+    """Pine v6 comparison semantics: comparison operators round float operands to
+    nine fractional digits (TradingView Pine docs, Type system > float)."""
+    v = round(value, 9)
+    return "bullish" if v > 1.25 else "bearish" if v < -1.25 else "neutral"
+
+
+@pytest.mark.parametrize("value, python, pine", [
+    (1.25, "neutral", "neutral"),                    # strict: exactly the threshold is neutral
+    (-1.25, "neutral", "neutral"),
+    (1.2500000006, "bullish", "bullish"),           # rounds to 1.250000001 > 1.25
+    (-1.2500000006, "bearish", "bearish"),
+    (1.2499999994, "neutral", "neutral"),
+    (1.2500000004, "bullish", "neutral"),           # the only disagreement band:
+    (-1.2500000004, "bearish", "neutral"),          # 0 < |v| - 1.25 < 5e-10
+    (1.25 + 1e-15, "bullish", "neutral"),
+    (1.2499999996, "neutral", "neutral"),           # rounds up to 1.25, still not > 1.25
+])
+def test_near_threshold_classification_strict_python_vs_pine_rounding(value, python, pine):
+    from src.live_contracts import snr_direction
+    assert snr_direction(value) == python
+    assert pine_direction(value) == pine
+    # Python and Pine can differ only when |v| exceeds 1.25 by less than 5e-10.
+    differs = snr_direction(value) != pine_direction(value)
+    assert differs == (0 < abs(value) - 1.25 < 5e-10)
+
+
+def test_calculated_reading_on_the_threshold_is_neutral_and_consistent():
+    """End to end: a reading exactly at +1.25 stays neutral (strict), and the
+    published direction always equals the shared classifier of the value."""
+    start = datetime(2026, 12, 14, 15, tzinfo=UTC)
+    bars = []
+    for i in range(15):          # close +1.25 per bar, constant true range 14:
+        c = 100.0 + 1.25 * i     # SNR = (14 * 1.25) / 14 = 1.25 in exact arithmetic
+        bars.append(dict(instrument=inst(), timeframe="1m", open_utc=(start + i * M).isoformat(),
+                         close_utc=(start + (i + 1) * M).isoformat(),
+                         available_at_utc=(start + (i + 1) * M).isoformat(),
+                         received_at_utc=(start + (i + 1) * M).isoformat(), completed=True,
+                         open=c, high=c + 7, low=c - 7, close=c, volume=1))
+    r = calculate_signed_snr(bars, instrument=inst(), timeframe="1m",
+                             as_of_utc=bars[-1]["received_at_utc"])["completed"]
+    from src.live_contracts import snr_direction
+    assert r["availability"] == "available" and abs(r["value"] - 1.25) < 1e-12
+    assert r["direction"] == snr_direction(r["value"])
+    # Whatever the last binary digit of the Wilder step, Python's strict rule and
+    # Pine's nine-digit comparison agree unless the value is in (1.25, 1.25+5e-10).
+    assert (r["direction"] == pine_direction(r["value"])) == (not 0 < r["value"] - 1.25 < 5e-10)
+    assert r["value"] == 1.25 and r["direction"] == pine_direction(r["value"]) == "neutral"

@@ -8,6 +8,8 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from zoneinfo import ZoneInfo
@@ -68,6 +70,47 @@ def candle_close(timeframe, open_utc):
     bounds = session_bucket(timeframe, open_utc)
     require(bounds is not None and bounds[0] == open_utc, "candle", "not CME session aligned")
     return bounds[1]
+
+
+# Records written before session alignment used full UTC 4h buckets (opens at
+# 00/04/08/12/16/20 UTC). Those opens never coincide with a session 4h open
+# (22:00 or 23:00 UTC + 4k hours), so a record's convention is unambiguous. They
+# are accepted only inside legacy_utc_4h_records(), which audits of stored ledgers
+# use; live aggregation, publication and recording stay session aligned.
+_LEGACY_UTC_4H = ContextVar("legacy_utc_4h_records", default=False)
+
+
+@contextmanager
+def legacy_utc_4h_records():
+    """Read-only scope accepting legacy UTC-aligned full 4h candle/SNR records."""
+    token = _LEGACY_UTC_4H.set(True)
+    try:
+        yield
+    finally:
+        _LEGACY_UTC_4H.reset(token)
+
+
+def recorded_close(timeframe, open_utc):
+    """Close of a candle record: session aligned, or inside legacy_utc_4h_records()
+    a legacy full UTC 4h bucket."""
+    n = TIMEFRAMES[timeframe]
+    if (timeframe in SESSION_ALIGNED and _LEGACY_UTC_4H.get()
+            and int(open_utc.timestamp()) % (n * 60) == 0 and open_utc.microsecond == 0):
+        return open_utc + timedelta(minutes=n)
+    return candle_close(timeframe, open_utc)
+
+
+TRADING_SESSION_OPEN_WEEKDAYS = frozenset({6, 0, 1, 2, 3})  # sessions open Sun-Thu 18:00 ET
+
+
+def is_scheduled_trading_minute(t):
+    """True when instant t lies in a regularly scheduled CME equity session: not in
+    the 17:00-18:00 ET halt and not in the Friday 17:00 to Sunday 18:00 ET weekend.
+    Holiday closures are not known here; they must come from reviewed closures."""
+    local = t.astimezone(SESSION_TZ).replace(tzinfo=None)
+    opened = _session_open(local)
+    return ((local - opened).total_seconds() < SESSION_MINUTES * 60
+            and opened.weekday() in TRADING_SESSION_OPEN_WEEKDAYS)
 
 
 def is_session_open(t):
@@ -237,7 +280,7 @@ def validate_candle(value, instrument=None, as_of=None):
     enum(value["timeframe"], TIMEFRAMES, p)
     start, end, available, received = [utc(value[k], p+"."+k) for k in
         ("open_utc", "close_utc", "available_at_utc", "received_at_utc")]
-    require(end == candle_close(value["timeframe"], start), p, "wrong duration")
+    require(end == recorded_close(value["timeframe"], start), p, "wrong duration")
     require(start <= available <= received, p, "invalid visibility times")
     require(type(value["completed"]) is bool, p, "completed boolean")
     require((end <= available) if value["completed"] else (available < end), p, "completion timing")
@@ -289,7 +332,7 @@ def validate_snr(value, as_of):
         candle = utc(value["candle_utc"], p)
         known = utc(value["available_at_utc"], p)
         require(type(value["completed"]) is bool and candle <= known <= cutoff, p, "visibility")
-        end = candle_close(value["timeframe"], candle)
+        end = recorded_close(value["timeframe"], candle)
         require((end <= known) if value["completed"] else (known < end), p, "completion timing")
     else:
         require(all(value[k] is None for k in ("value","direction","slope","change","candle_utc",
@@ -302,7 +345,7 @@ def validate_snr(value, as_of):
         object_fields(sample, ("candle_utc","available_at_utc","value"), p)
         t = utc(sample["candle_utc"], p)
         known = utc(sample["available_at_utc"], p)
-        require(candle_close(value["timeframe"], t) <= known <= cutoff
+        require(recorded_close(value["timeframe"], t) <= known <= cutoff
                 and (previous is None or t > previous), p, "history not causal/ordered")
         number(sample["value"], p)
         if value["availability"] == "available":

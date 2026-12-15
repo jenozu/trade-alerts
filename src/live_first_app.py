@@ -24,11 +24,12 @@ def load_rollover_start(path):
     if type(cfg["feed_minimum_bars"]) is not int or cfg["feed_minimum_bars"]<=0: raise ValueError("invalid feed_minimum_bars")
     return cfg
 
-def create_app(mode="synthetic", *, subscription=None, gaps=(), interval=1, workspace_directory=None, workspace_demo=False, record_synthetic=False, rollover_start=None):
+def create_app(mode="synthetic", *, subscription=None, gaps=(), interval=1, workspace_directory=None, workspace_demo=False, record_synthetic=False, rollover_start=None, seed_closures=()):
     if record_synthetic and (mode!='synthetic' or not workspace_directory): raise ValueError('recording requires explicit synthetic mode and workspace directory')
     if workspace_demo and (mode!="synthetic" or not workspace_directory): raise ValueError("demo requires synthetic mode and explicit workspace directory")
     if mode not in ("synthetic","mock","live"): raise ValueError("unknown mode")
     if rollover_start is not None and mode!="live": raise ValueError("rollover start applies to live mode only")
+    if seed_closures and rollover_start is None: raise ValueError("seed closures apply to rollover startup only")
     if mode=="live" and subscription not in ("sim","live"): raise ValueError("explicit subscription required")
     normalized=[]
     for pair in gaps:
@@ -60,7 +61,7 @@ def create_app(mode="synthetic", *, subscription=None, gaps=(), interval=1, work
                 # verified history before the observation start (in memory only).
                 settings={} if rollover_start is None else dict(
                     rollover_start=rollover_start,minimum_bars=rollover_start["feed_minimum_bars"],
-                    snr_seed_days=SNR_SEED_DAYS)
+                    snr_seed_days=SNR_SEED_DAYS,snr_seed_closures=tuple(seed_closures))
                 source=local_manager(live=subscription=="live",**settings)
                 source.known_closed_gaps=tuple(gaps)
                 live_source["manager"]=source
@@ -166,11 +167,12 @@ def main():
     p=argparse.ArgumentParser(); p.add_argument("--mode",choices=["synthetic","mock","live"],default="synthetic")
     p.add_argument("--subscription",choices=["sim","live"]); p.add_argument("--approved-gaps")
     p.add_argument("--rollover-start",help="reviewed rollover startup JSON (live only)")
+    p.add_argument("--seed-closures",help="reviewed holiday closure intervals JSON before the rollover start (signed SNR seed only)")
     p.add_argument("--workspace-directory"); p.add_argument("--workspace-demo",action="store_true")
     p.add_argument("--practice-only",action="store_true"); p.add_argument("--record-synthetic",action="store_true")
     p.add_argument("--port",type=int,default=8765); a=p.parse_args()
     if a.practice_only:
-        if a.mode!="synthetic" or not a.workspace_directory or a.workspace_demo or a.subscription or a.approved_gaps or a.record_synthetic or a.rollover_start:
+        if a.mode!="synthetic" or not a.workspace_directory or a.workspace_demo or a.subscription or a.approved_gaps or a.record_synthetic or a.rollover_start or a.seed_closures:
             p.error("isolated practice requires synthetic mode and a dedicated workspace directory")
         from src.dashboard_practice import create_practice_app
         import uvicorn
@@ -178,8 +180,10 @@ def main():
         return
     rollover=load_rollover_start(a.rollover_start) if a.rollover_start else None
     if rollover and a.mode!="live": p.error("--rollover-start applies to live mode only")
+    if a.seed_closures and not rollover: p.error("--seed-closures requires --rollover-start")
+    seed_closures=json.loads(Path(a.seed_closures).read_text()) if a.seed_closures else []
     gaps=json.loads(Path(a.approved_gaps).read_text()) if a.approved_gaps else []
     if a.mode=="live" and not a.approved_gaps: p.error("live requires explicitly reviewed closure intervals JSON")
     import uvicorn
-    uvicorn.run(create_app(a.mode,subscription=a.subscription,gaps=gaps,workspace_directory=a.workspace_directory,workspace_demo=a.workspace_demo,record_synthetic=a.record_synthetic,rollover_start=rollover),host="127.0.0.1",port=a.port,access_log=False)
+    uvicorn.run(create_app(a.mode,subscription=a.subscription,gaps=gaps,workspace_directory=a.workspace_directory,workspace_demo=a.workspace_demo,record_synthetic=a.record_synthetic,rollover_start=rollover,seed_closures=seed_closures),host="127.0.0.1",port=a.port,access_log=False)
 if __name__=="__main__": main()

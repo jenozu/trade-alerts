@@ -1,163 +1,266 @@
-# Live First signed SNR remediation — session-aligned 4h and same-contract ATR seed
+# Live First signed SNR remediation: session-aligned 4h and same-contract ATR seed
 
 Baseline: `integration/live-first-core-mvp` at `6c89036d588ed687855ccd410a5e486c4ebafdb4`.
+Draft PR: jenozu/trade-alerts#39.
+
 Scope: the two approved SNR correction priorities (Trade Brain, *SNR Verification
-Findings*, *Strategy Owner Decisions*, checkpoint `75a39731`). The signed formula
-`(Close − Close[14]) / Wilder ATR(14)`, the SMA-14 seed and RMA smoothing, the
-14-bar lookback, the strict ±1.25 thresholds, the six timeframes and the numerical
-tolerances are unchanged.
+Findings* and *Strategy Owner Decisions*, checkpoint `75a39731`), plus the final
+acceptance checks. These are **unchanged**:
+
+- the signed formula `(Close − Close[14]) / Wilder ATR(14)`;
+- the SMA-14 seed and RMA smoothing;
+- the 14-bar lookback;
+- the strict ±1.25 thresholds;
+- the six timeframes.
 
 ## 1. CME session-aligned 4h candles
 
-`src/live_contracts.py` owns one session calendar used by the aggregator, the
-candle validator and the SNR validator:
+`src/live_contracts.py` owns one session calendar. The aggregator, the candle
+validator and the SNR validator all use it.
 
 - The CME Globex equity session opens 18:00 America/New_York and closes 17:00 the
-  next day; the 17:00–18:00 ET maintenance halt is between sessions.
+  next day. The 17:00–18:00 ET maintenance halt falls between sessions.
 - 4h buckets open at 18:00, 22:00, 02:00, 06:00, 10:00 and 14:00 ET. The final
   bucket is **shortened to 14:00–17:00 ET** by the session close.
-- Boundaries are computed in ET wall-clock time, so the UTC anchor moves with DST
-  (23:00Z in EST, 22:00Z in EDT). CME's weekly schedule puts DST changes inside the
-  weekend closure, so no trading session spans a change.
-- 1m–1h buckets: the session opens on a whole hour in both EST and EDT, so session
-  buckets equal UTC buckets and are unchanged.
+- Boundaries are computed in ET wall-clock time, so the UTC anchor moves with DST:
+  23:00Z in EST, 22:00Z in EDT. CME's weekly schedule puts DST changes inside the
+  weekend closure.
+- 1m–1h session buckets equal UTC buckets and are unchanged.
 - `validate_candle` requires a 4h candle to open on a session boundary and close at
-  its bucket close (4h, or 3h for the final bucket). Legacy UTC 4h candles are
-  refused.
-- `validate_snr` uses the same close for completion timing and history causality:
-  a completed 14:00 ET reading is valid at 17:00 ET, not 18:00.
-- `aggregate()` keeps the full-bucket rule (a live bucket with a missing minute is
-  excluded) and the closure classification (each omitted bucket must intersect an
-  approved base closure). The halt holds no 4h bucket, but its 1m closure must still
-  be approved. The provisional 4h candle uses the shortened bucket; there is no 4h
-  provisional during the halt.
+  its bucket close (4h, or 3h for the final bucket).
+- `validate_snr` uses the same close for completion timing and history causality.
+- `aggregate()` keeps the full-bucket rule and the closure classification.
+- The halt holds no 4h bucket. The provisional 4h candle uses the shortened bucket.
 
-Holiday early closes are not modelled as extra-short buckets. The affected live
-bucket stays incomplete and is excluded unless its closure is approved, as for
-every other timeframe (unchanged fail-closed behaviour).
+### Backward compatibility with UTC-aligned 4h records
+
+Ledgers recorded before this change hold legacy 4h candles and SNR readings on
+full UTC buckets, opening at 00/04/08/12/16/20 UTC. A UTC 4h open never coincides
+with a session 4h open (22:00 or 23:00 UTC + 4k hours), so a record's convention
+is unambiguous.
+
+- `legacy_utc_4h_records()` is a read-only scope. Inside it, the validators accept
+  exactly the legacy shape (UTC open, nominal 4h close) as well as session-aligned
+  records.
+- `SessionStorage.verify()`, the only stored-record path that re-validates, runs
+  its audit inside that scope.
+- Live aggregation, publication and recording stay strict, so a new legacy-shaped
+  4h candle is refused.
+
+Verified two ways:
+
+- **Recorded with the baseline code.** A synthetic session was recorded with the
+  baseline code: 7 snapshots, 43 legacy 4h candles, and an available 4h SNR with
+  UTC history. It was then opened with this branch. `verify`, `snapshots_at`,
+  `latest_snapshot_at`, `bundle_at`, `candles_at` for all six timeframes,
+  `recovery_state`, and market replay in blind and review modes all succeed.
+  Before the fix, `verify` failed.
+- **Unit test.** `test_legacy_utc_4h_records_are_read_only_compatible`.
+
+The committed canonical snapshot fixtures contain no timestamped 4h record (4h is
+in warmup), so they are unaffected.
 
 ## 2. Same-contract ATR initialization before the observation start
 
-In rollover mode (`--rollover-start`), `ConnectionManager(snr_seed_days=90)`
-(explicit opt-in, set by the app) builds a signed SNR seed once per contract store:
+In rollover mode (`--rollover-start`), the app enables
+`ConnectionManager(snr_seed_days=90)`, an explicit opt-in. It builds one seed per
+contract store.
 
-1. The observation start S is the reviewed rollover start. If the rolling 14-day
-   window starts later, S moves forward to the next 18:00 ET session open. It never
-   moves earlier, and the live history window never widens.
-2. The adapter requests the exact contract's 1m bars and native 5m/15m/30m/1h/4h bars
-   for [S − 90 days, S), read-only and in memory.
-3. Higher timeframes are built from the 1m bars in session buckets, allowing
-   buckets where only some minutes traded. Minutes without trades are absent from
-   provider history, on the provider's own bars and on TradingView alike. Every
-   bucket must equal the provider's native bar: identical bucket set, OHLC and
-   volume.
-4. A disagreement excludes that bucket and everything before it. Causes include a
-   lost minute, minute history that does not reach back as far as the native
-   bars, a misaligned bucket, or a trade in the halt. The seed is the **longest
-   fully verified suffix**, starting at the first session open after the latest
-   disagreement. If no verified bars remain, it is refused. Nothing is
-   forward-filled or fabricated. The newest 500 bars per timeframe are kept, which
-   leaves an ATR initialization weight of (13/14)^500.
-5. The seed (`start_utc`, `end_utc` = S, candles) travels in the view as
-   `snr_seed`. `seed_inputs()` places it before the live frames for the signed SNR
-   **only**. It is not used for published chart candles, structure analysis or
-   the setup engine.
-6. Fail-closed joins:
-   - Every seed bar must close by S, and live bars must open at or after S
-     (no overlap, no duplicates).
-   - Gaps inside the verified seed are provider no-trade intervals.
+1. **Observation start.** The observation start S is the reviewed rollover start.
+   If the rolling 14-day window starts later, S moves forward to the next 18:00 ET
+   session open. It never moves earlier.
+2. **Fetch.** The adapter fetches the exact contract's 1m bars and native
+   5m/15m/30m/1h/4h bars for [S − 90 days, S). It is read-only and keeps the data
+   in memory.
+3. **Build and cross-check.** Higher timeframes are built from 1m bars in session
+   buckets. Buckets where only some minutes traded are allowed. Every bucket must
+   equal ProjectX's native bar (identical bucket set, OHLC and volume).
+4. **Explain every gap.** Agreement alone cannot reveal an interval missing from
+   both the 1m and the native history. Every interval without bars must also be
+   explained by one of:
+   - the regular schedule (daily halt, Friday 17:00 to Sunday 18:00 ET weekend);
+   - a **reviewed closure** for holiday early closes (`--seed-closures`; reviewed
+     file `config/live_seed_closures.MNQH27.json`, the Thanksgiving 2026 halt at
+     13:00 ET and early close at 13:15 ET);
+   - a no-trade run of at most `SEED_MAX_NO_TRADE_MINUTES` = 59 scheduled trading
+     minutes. This covers thin deferred-month trading; the observed maximum was 27
+     minutes across 7,863 accepted runs.
+5. **Verified suffix.** A disagreement or an unexplained interval excludes itself
+   and everything before it. The seed is the **longest verified suffix**, starting
+   at the next session open. An unexplained interval before S, or no remaining
+   bars, refuses the seed. The newest 500 bars per timeframe are kept.
+6. **Explicit gap list.** The seed carries `start_utc`, `end_utc` = S, `candles`,
+   `explained_gaps` and `diagnostics`. `explained_gaps` lists exactly the gaps the
+   adapter explained. `diagnostics` reports counts only: no-trade runs, the longest
+   run, and reviewed closures used.
+7. **Runtime approval.** `seed_inputs()` approves only the listed gaps. The list
+   must equal the seed's actual gaps plus the interval to S. Any unlisted, missing
+   or extra gap raises `unexplained_seed_gap`.
    - The seed-to-live junction is classified only when the live frame starts
      exactly at S. Any other gap stays unknown and blocks the reading.
+   - The seed feeds signed SNR **only**. It is never used for published candles,
+     structure or the engine.
+8. **Isolation.**
+   - Seed bars must close by S, and live bars must open at or after S.
    - The candle identity check refuses a seed for another contract.
+   - A contract change creates a new store with no seed, and the reviewed rollover
+     record then refuses the other contract
+     (`test_contract_change_drops_the_seed_and_never_reuses_it`).
+   - A changed seed starts a new epoch.
    - A seed is refused in synthetic mode.
-   - A changed seed starts a new warmup epoch.
-7. Seed failure (network, refusal) is non-fatal. The feed continues, and SNR warms
-   from observed bars only, which is the previous behaviour. `diagnostics()` reports
-   only the status (`ready`, `rejected`, `unavailable`, `no_session_open_in_window`),
-   never prices.
+9. **Failure is non-fatal.** If the seed fails, SNR warms from observed bars only,
+   which is the previous behaviour.
 
-The ProjectX history requests add about 12 one-off requests at startup (1m in
-10-day chunks plus five native series), within the existing 1 request/s throttle.
-Completed vs provisional separation, receipt-time causality (seed bars carry the
-seed receipt time), exact contract identity and the live missing-data safeguards
-are unchanged.
+## 3. Acceptance criteria
 
-## Verification
+### Revised criteria (adopted 2026-12-15 by the coordinator and owner)
 
-Automated (`tests/test_snr_remediation.py`, synthetic and mocked only):
+| Standard | Fields | Criterion |
+|---|---|---|
+| Same-data mathematical verification | ATR, SNR, change, slope | ≤ 1e-9 absolute |
+| | direction | exact |
+| TradingView vs ProjectX | contract, candle boundaries, OHLC | exact |
+| | ATR | ≤ 0.05% relative |
+| | SNR, change, 3-bar slope | ≤ 0.001 absolute |
+| | direction | exact |
 
-- Session buckets in EST and EDT, and across both 2026 DST weekends.
-- The halt.
-- Session-aligned 4h candle and SNR validation, including the shortened final
-  bar and provisional timing.
-- Aggregation (volume conservation, missing minute, approved closure,
-  provisional, DST).
-- The seed builder: verified suffix, lost minute, shallow minute history,
-  misaligned native bars, halt trade, empty refusal and trimming.
-- Seed/live joins: no overlap or duplicates, equivalence to one continuous series,
-  an unknown junction, and another contract.
-- The adapter: one fetch, observation start unchanged, a failure that never blocks
-  the feed, explicit settings, and the forward-only alignment.
-- The runtime: the seed affects SNR only, published candles stay post-observation,
-  and synthetic mode is refused.
+**Rationale.** Same-data checks isolate the implementation. Identical inputs must
+reproduce the formula to floating-point precision, and 1e-9 is far tighter than
+any decision. Cross-provider checks compare two independent data sources. In the
+15m and 4h cases, both sources agree on every OHLC of the reference bars. The
+remaining differences come from older candle history that the RMA still weights.
+They are small relative to ATR and are not a defect in the construction or the
+formula. Those residual differences are 0.008% and 0.027% of ATR, and ≤ 6.4e-4 in
+SNR, against a ±1.25 decision threshold. The owner decided not to investigate
+those historical price differences further.
 
-Live numerical verification (read-only, in memory, MNQH27, 2026-12-15) reuses the
-six-timeframe method and acceptance criteria. Prices are exact. ATR must be within
-1e-4. SNR, change and slope must each be within 1e-5. Directional labels must
-match exactly.
+### Original provisional criteria (historical evidence, superseded)
 
-**A. Recorded TradingView references** (one bar per timeframe, Pine v6
-diagnostic on MNQH2027). The production values are from the remediated path.
+OHLC exact, ATR ≤ 1e-4 absolute, SNR/change/slope ≤ 1e-5 absolute, direction
+exact. Under these, the first remediation run (2026-12-15, commit `dfacd68`) passed
+1m, 5m, 30m and 1h. 15m failed on ATR (5.54e-3), SNR (9.69e-5) and change
+(5.55e-5). 4h failed on ATR (9.24e-2), SNR (6.42e-4), change (3.15e-4) and slope
+(2.14e-4). Production vs native in that run (native from 2026-06-01, a different
+history start) matched within 7.1e-8 on ATR and 3.4e-10 on SNR.
 
-| TF | Bar (UTC open) | ΔATR | ΔSNR | Δchange | Δslope | Label | Result |
-|---|---|---|---|---|---|---|---|
-| 1m | 12-15 02:11 | 3.9e-14 | 5.0e-13 | 2.7e-13 | 4.3e-13 | bearish = | PASS |
-| 5m | 12-15 01:55 | 1.27e-5 | 9.5e-7 | 1.4e-7 | 2.3e-7 | bearish = | PASS |
-| 15m | 12-15 01:45 | 5.54e-3 | 9.69e-5 | 5.55e-5 | 7.8e-6 | neutral = | **FAIL (ATR, SNR, change)** |
-| 30m | 12-15 01:30 | 5.4e-13 | 1.2e-13 | 1.2e-13 | 1.8e-13 | bearish = | PASS |
-| 1h | 12-15 01:00 | 3.4e-13 | 1.4e-13 | 3.6e-13 | 4.8e-13 | bearish = | PASS |
-| 4h | 12-14 19:00 (14:00 ET) | 9.24e-2 | 6.42e-4 | 3.15e-4 | 2.14e-4 | bearish = | **FAIL (ATR, SNR, change, slope)** |
+## 4. Results (final run, 2026-12-15 21:09 UTC, MNQH27, read-only)
 
-The 4h bar now exists with exactly TradingView's OHLC. Before the remediation,
-production had no 14:00 ET 4h bar and no 4h reading. For 15m and 4h the
-remediated production values equal ProjectX's own native-bar series: ΔSNR is about
-3e-10 on 4h and 0 on 15m. The remaining difference from TradingView is therefore
-in older candle history that differs between the two data sources, not in candle
-construction, warmup or the formula. It is reported as outside tolerance and was
-not tuned away. All six directional labels match. None of the reference values
-was within 1e-4 of ±1.25, so the boundary behaviour (Pine rounds float comparison
-operands to nine decimals; Python compares strictly) was not exercised live. It
-remains covered by the strict-threshold unit tests.
+**Seed.**
 
-**B. Every completed post-observation production bar vs ProjectX native bars**, from
-2026-12-13 23:00Z to the run time. Pass means every field is within tolerance.
+- Requested start 2026-09-14 22:00Z.
+- The verified start was 2026-10-16 22:00Z, because of a provider 1m-vs-native
+  disagreement that day.
+- Bars kept: 500 per timeframe on 1m–1h, and 238 on 4h.
+- 7,863 no-trade runs were accepted. The longest was 27 minutes.
+- Both reviewed closures were used.
+- Without the reviewed closures, the seed falls back to starting after
+  Thanksgiving, on 2026-11-29. That leaves 30m 460, 1h 230 and 4h 60 bars.
 
-| TF | Bars compared | Pass | Max ΔATR | Max ΔSNR |
-|---|---|---|---|---|
-| 1m | 2,666 | 2,666 | 0 | 0 |
-| 5m | 533 | 533 | 7.1e-15 | 4.4e-16 |
-| 15m | 177 | 177 | 1.4e-14 | 4.4e-16 |
-| 30m | 88 | 88 | 0 | 0 |
-| 1h | 44 | 44 | 0 | 0 |
-| 4h | 11 | 11 | 7.1e-8 | 3.4e-10 |
+**A. TradingView vs ProjectX** (the six recorded reference samples; production
+path):
 
-No production bar is absent from the native set, and no native bar is absent from
-production. All six timeframes were available. The repository and an independent
-replica agree exactly.
+| TF | Bar (UTC open) | ATR rel. | ΔSNR | Δchange | Δslope | Label | Revised | Original |
+|---|---|---|---|---|---|---|---|---|
+| 1m | 12-15 02:11 | 0.0000% | 5.0e-13 | 2.7e-13 | 4.3e-13 | bearish = | **PASS** | PASS |
+| 5m | 12-15 01:55 | 0.0000% (1.27e-5 abs) | 9.5e-7 | 1.4e-7 | 2.3e-7 | bearish = | **PASS** | PASS |
+| 15m | 12-15 01:45 | 0.0083% | 9.7e-5 | 5.6e-5 | 7.8e-6 | neutral = | **PASS** | FAIL |
+| 30m | 12-15 01:30 | 0.0000% | 1.2e-13 | 1.2e-13 | 1.8e-13 | bearish = | **PASS** | PASS |
+| 1h | 12-15 01:00 | 0.0000% | 1.4e-13 | 3.6e-13 | 4.8e-13 | bearish = | **PASS** | PASS |
+| 4h | 12-14 19:00 (14:00 ET) | 0.0265% | 6.4e-4 | 3.2e-4 | 2.1e-4 | bearish = | **PASS** | FAIL |
 
-**Processing cost** (synthetic timing, 14 sessions = 19,320 live 1m rows plus a full
-seed of 500 bars per timeframe; aggregate + seed join + six-timeframe SNR): about
-4.8 s unseeded vs 5.2 s seeded per cycle (+0.36 s). That is measured on the local
-Windows machine while the test suite was also running. The runtime processing
-budget is 18 s.
+Contract, candle boundaries and OHLC are exact for all six samples. This is
+evidence for these six samples only. It is not a claim of parity on other bars,
+dates or contracts.
 
-## Limitations
+**B. Same-data verification** (every completed bar; 1e-9 absolute, exact direction):
 
-- 15m and 4h TradingView parity remain outside tolerance (see A). Closing that gap
-  needs TradingView's own history, not a change here.
-- Holiday early-close buckets are not built as shortened live candles. They stay
-  excluded and fail closed.
-- The seed depends on ProjectX minute-history depth and consistency. On
-  2026-12-15 a provider disagreement on 2026-10-16 (native 5m/15m/30m bars held
-  trades absent from the 1m history) and the shallower minute history moved the
-  verified seed start forward automatically. That still left 238 seed 4h bars.
+| TF | S1: repository vs independent replica (same inputs) | S2: production vs ProjectX native (same history) |
+|---|---|---|
+| 1m | 3,195 readings, max ΔSNR 0 | 2,709 bars, max Δ 0 |
+| 5m | 1,027, 0 | 541, ATR 7.1e-15, SNR 4.4e-16 |
+| 15m | 666, 0 | 180, ATR 1.4e-14, SNR 4.4e-16 |
+| 30m | 576, 0 | 90, 0 |
+| 1h | 531, 0 | 45, 0 |
+| 4h | 235, 0 | 11, 0 |
+
+All PASS. S2 additionally showed no price mismatches, no direction mismatches, and
+no bars missing on either side.
+
+**Near threshold.** Pine comparison operators round float operands to nine
+fractional digits (Pine docs, *Type system › float*). Python compares strictly,
+which is unchanged. The two can disagree only when 0 < |SNR| − 1.25 < 5e-10.
+Unit tests pin both behaviours, the exact band, and an end-to-end reading at
+exactly 1.25, which is neutral in both. Across all 6,230 production readings:
+
+- the closest reading was 1.5e-4 from the threshold;
+- none was within 1e-6;
+- none fell in the disagreement band.
+
+**Performance** (live app, read-only, sim subscription, 2026-12-15 ~16:15 ET):
+
+| | Baseline `6c89036d` (no seed) | This branch |
+|---|---|---|
+| Seed fetch + build | n/a | 40.0 s, once (about 36 throttled REST requests) |
+| First published bundle | 6.3 s, 4h warming up, NO ANALYSIS | 56.5 s, all six SNR available, gate ready |
+| Processing per cycle | 1.0 s median (engine idle in warmup) | 11.3 s median, 11.5 s p95 |
+| SNR share of a cycle | 0.50 s | 0.82 s (synthetic, same size) |
+| Publication age at poll | 1.2 s median, 2.8 s max | 1.1 s median, 2.6 s max |
+| `completed_bar_expired` polls | 0 of 209 | 169 of 253 |
+
+The seed adds about 0.3 s of SNR work per cycle and about 50 s once at startup.
+Its main effect is that analysis becomes ready at startup instead of after 4h
+warmup. The full strategy engine then runs every cycle, taking about 10.5 s of the
+11.3 s. That exceeds the 15 s provider-receipt deadline in most polls, so the API
+withholds the bundle as `completed_bar_expired`. This is the engine's existing
+processing cost, which the baseline would also show once 4h warmed up. It is not
+an SNR cost. It is listed as an integration blocker below. The freshness safeguard
+was not relaxed.
+
+**Provenance tests on Windows.** The four `test_isolated_cache_replay` and
+`test_linked_derivation` failures come from the machine's **system** git
+configuration (`core.autocrlf=true`), which rewrites the test fixtures' temporary
+repositories. With `GIT_CONFIG_NOSYSTEM=1`, all 22 tests in those files pass. No
+code or provenance check was changed.
+
+## 5. Tests
+
+`tests/test_snr_remediation.py` (33 tests, synthetic and mocked, no network) covers:
+
+- session buckets and DST, the halt, and 4h validation;
+- aggregation;
+- the seed's verified suffix and refusals;
+- simultaneous omissions, reviewed closures, bounded no-trade runs and the
+  trailing interval;
+- unlisted-gap refusal;
+- joins and the junction;
+- contract change and isolation;
+- adapter settings;
+- runtime use of the seed;
+- legacy UTC 4h records;
+- near-threshold classification.
+
+**Real-backend browser check.** In CI run 49642809078, line 139 of
+`scripts/check_dashboard_workspace_browser.py` failed. Its `.banner` locator also
+matched the UPDATING status banner.
+
+- The check now targets the mode banner exactly
+  (`.banner:not(.updating):not(.warming)`) and requires exactly one.
+- It still asserts "Backend engine output".
+- The production UPDATING and WARMING UP banners and their safeguards are
+  unchanged.
+
+## 6. Remaining limitations
+
+- **Publication freshness with analysis active.** With all timeframes ready, the
+  engine's ~11 s cycle leaves the published bundle expired in most polls (see
+  Performance). This needs an engine or publication change outside the SNR scope.
+- **Cross-provider agreement is evidenced only by six samples** on one date.
+- **Holiday early closes need reviewed closures.**
+  - Live: early-close buckets stay excluded unless approved, which fails closed.
+  - Seed: without a reviewed closure, the seed starts after the holiday.
+- **Simultaneous omissions are only partly detectable.** A simultaneous provider
+  omission of at most 59 minutes inside a session cannot be told apart from a
+  no-trade interval. It is accepted and counted, never silently. The effect is
+  limited to ATR initialization and decays as (13/14)^n.
+- **The seed depends on ProjectX history.** Minute-history depth and consistency
+  determine the verified start.

@@ -12,7 +12,7 @@ from urllib.parse import urlencode
 
 from src.live_contracts import (validate_instrument, validate_candle, validate_candle_series, validate_feed,
     TIMEFRAMES, candle_close, session_bucket, is_session_open, session_open_at_or_after,
-    session_open_days_before)
+    session_open_days_before, is_scheduled_trading_minute)
 from src.projectx_client import (
     ProjectXClient, ProjectXHTTPError, ProjectXError, normalize_bars,
     parse_datetime_utc, http_post_json, credentials_from_environment, load_simple_env,
@@ -283,6 +283,40 @@ NATIVE_UNITS = {"5m": (2, 5), "15m": (2, 15), "30m": (2, 30), "1h": (3, 1), "4h"
 SEED_MIN_BARS = 15  # one full signed SNR warmup (PERIOD + 1)
 SEED_REJECTIONS = ("unaligned_seed_bar", "conflicting_seed_bar", "invalid_seed_bar",
                    "snr_seed_cross_check_failed", "history_response_truncated")
+# Longest run of scheduled trading minutes without any provider bar that the seed
+# accepts as a no-trade interval (thin deferred-month trading). Observed maximum in
+# the MNQH27 seed window (2026-10-16 to 2026-12-13): 27 minutes, across 7,863
+# accepted runs. A longer run inside a session, not covered by
+# a reviewed closure, is unexplained (it may be a provider omission present in
+# both the 1m and the native history) and excludes everything before it.
+SEED_MAX_NO_TRADE_MINUTES = 59
+
+
+def _closed_minutes(closures):
+    """Reviewed [start, end) closure intervals as validated UTC pairs."""
+    out = []
+    for pair in closures:
+        if not isinstance(pair, (list, tuple)) or len(pair) != 2:
+            raise ValueError("closure pair required")
+        lo, hi = stamp(pair[0]), stamp(pair[1])
+        if not lo < hi or lo != minute(lo) or hi != minute(hi):
+            raise ValueError("invalid closure interval")
+        out.append((lo, hi))
+    return out
+
+
+def _longest_unexplained_run(a, b, closures):
+    """Longest run of scheduled trading minutes in [a, b) outside reviewed closures."""
+    longest = run = 0
+    t = a
+    while t < b:
+        if is_scheduled_trading_minute(t) and not any(lo <= t < hi for lo, hi in closures):
+            run += 1
+            longest = max(longest, run)
+        else:
+            run = 0
+        t += MINUTE
+    return longest
 
 
 def _seed_bars(rows, start, end):
@@ -302,7 +336,8 @@ def _seed_bars(rows, start, end):
     return dict(sorted(out.items()))
 
 
-def build_snr_seed(instrument, minute_rows, native_rows, start, end, received, max_bars):
+def build_snr_seed(instrument, minute_rows, native_rows, start, end, received, max_bars,
+                   closures=()):
     """Same-contract signed SNR seed ending at `end`; both bounds CME session opens.
 
     Higher-timeframe bars are built from the contract's 1m bars in CME session
@@ -316,11 +351,29 @@ def build_snr_seed(instrument, minute_rows, native_rows, start, end, received, m
     disagreement, and is refused if none remains. Nothing is forward-filled and
     nothing is fabricated. Only the newest max_bars per timeframe are kept
     (ATR initialization weight (13/14)**500).
+
+    Agreement alone cannot reveal an interval omitted from both the 1m and the
+    native history, so every interval without bars must also be explained: by the
+    regular halt/weekend schedule, by a reviewed closure (holiday early closes),
+    or as a no-trade run of at most SEED_MAX_NO_TRADE_MINUTES scheduled trading
+    minutes. An unexplained interval is treated like a disagreement. This includes
+    the interval from the last bar to `end`, which refuses the seed. The seed lists
+    exactly the gaps it explains; the runtime approves those and nothing else.
     """
     if not (is_session_open(start) and is_session_open(end) and start < end <= received):
         raise FeedError("invalid_seed_window")
+    closed = _closed_minutes(closures)
     minutes = _seed_bars(minute_rows, start, end)
     built, bad = {}, [t + MINUTE for t in minutes if session_bucket("4h", t) is None]
+    no_trade = []
+    times = list(minutes)
+    for a, b in zip([t + MINUTE for t in times], times[1:] + [end]):
+        if a < b:
+            run = _longest_unexplained_run(a, b, closed)
+            if run > SEED_MAX_NO_TRADE_MINUTES:
+                bad.append(b)
+            elif run:
+                no_trade.append((b, run))
     for tf in TIMEFRAMES:
         if tf == "1m":
             continue
@@ -348,9 +401,17 @@ def build_snr_seed(instrument, minute_rows, native_rows, start, end, received, m
     candles = {"1m": [make("1m", t, b) for t, b in minutes.items() if t >= verified][-max_bars:]}
     for tf, bars in built.items():
         candles[tf] = [make(tf, t, b) for t, b in bars.items() if t >= verified][-max_bars:]
+    explained = {}
     for tf, series in candles.items():
-        validate_candle_series(series, instrument, tf, iso(received))
-    return dict(start_utc=iso(verified), end_utc=iso(end), candles=candles)
+        pairs = validate_candle_series(series, instrument, tf, iso(received))
+        if series and stamp(series[-1]["close_utc"]) < end:
+            pairs.append((series[-1]["close_utc"], iso(end)))
+        explained[tf] = [list(p) for p in pairs]
+    runs = [r for b, r in no_trade if b > verified]
+    return dict(start_utc=iso(verified), end_utc=iso(end), candles=candles,
+                explained_gaps=explained,
+                diagnostics=dict(no_trade_runs=len(runs), longest_no_trade_minutes=max(runs, default=0),
+                                 reviewed_closures=len(closed)))
 
 
 def ohlc(prints):
@@ -618,15 +679,21 @@ class ConnectionManager:
     def __init__(self, rest, *, hub_factory=MarketHub, clock=now_utc,
                  monotonic=time.monotonic, warmup_days=14, max_receipt_age=15,
                  max_completed_age=90, minimum_bars=3600, known_closed_gaps=(),
-                 rollover_start=None, snr_seed_days=0, snr_seed_max_bars=500):
+                 rollover_start=None, snr_seed_days=0, snr_seed_max_bars=500,
+                 snr_seed_closures=()):
         if min(warmup_days, max_receipt_age, max_completed_age, minimum_bars) <= 0:
             raise ValueError("positive settings required")
         # Optional same-contract signed SNR seed (ATR initialization) from history
         # before the observation start. Explicit opt-in, rollover startup only.
+        # snr_seed_closures: reviewed exchange closures (holiday early closes) in
+        # the seed window; the regular halt/weekend schedule needs no entries.
         if type(snr_seed_days) is not int or snr_seed_days < 0 or type(snr_seed_max_bars) is not int \
-                or snr_seed_max_bars < SEED_MIN_BARS or (snr_seed_days and rollover_start is None):
+                or snr_seed_max_bars < SEED_MIN_BARS or (snr_seed_days and rollover_start is None) \
+                or (snr_seed_closures and not snr_seed_days):
             raise ValueError("invalid signed SNR seed settings")
+        _closed_minutes(snr_seed_closures)
         self.seed_days, self.seed_max_bars = snr_seed_days, snr_seed_max_bars
+        self.seed_closures = tuple(tuple(p) for p in snr_seed_closures)
         # Optional, explicit rollover-based startup (see docs/LIVE_ROLLOVER_STARTUP.md).
         # None keeps the default rolling warmup window. When set, history is never
         # requested before start_utc, and only for the exact named contract: if the
@@ -710,7 +777,7 @@ class ConnectionManager:
                                                          unit=u, unit_number=n)
                       for tf, (u, n) in NATIVE_UNITS.items()}
             store.snr_seed = build_snr_seed(store.instrument, minutes, native, start, end,
-                                            self.clock(), self.seed_max_bars)
+                                            self.clock(), self.seed_max_bars, self.seed_closures)
             store.seed_status = "ready"
         except FeedError as exc:
             store.snr_seed, store.seed_status = None, (

@@ -14,7 +14,7 @@ from .live_contracts import (
     CONTRACT_TYPE, SCHEMA_VERSION, TIMEFRAMES, canonical_bytes, digest,
     same_metadata, source_namespace, utc, validate_candle,
     validate_event_sequence, validate_instrument, validate_record_event,
-    validate_snapshot, validate_snapshot_sequence, validate_snr,
+    validate_snapshot, validate_snapshot_sequence, validate_snr, legacy_utc_4h_records,
 )
 
 SCHEMA = 1
@@ -621,8 +621,11 @@ class SessionStorage:
                 return {"events":0,"snapshots":0}
             events = self.events_at(session_id,end["available"])
             snapshots = self.snapshots_at(session_id,end["available"])
-            validate_event_sequence(events,json.loads(session["instrument"]))
-            validate_snapshot_sequence(snapshots)
+            # Ledgers recorded before CME session-aligned 4h keep their legacy UTC
+            # 4h records; the audit accepts both conventions, writes stay aligned.
+            with legacy_utc_4h_records():
+                validate_event_sequence(events,json.loads(session["instrument"]))
+                validate_snapshot_sequence(snapshots)
             check(len(snapshots)==self._one("SELECT count(*) FROM snapshots WHERE session_id=?",
                                            (session_id,))[0],"unpublished snapshot")
             for row in self._db.execute("SELECT b.* FROM bundle_extras b JOIN snapshots s USING(snapshot_id) "
