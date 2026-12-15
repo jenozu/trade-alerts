@@ -19,3 +19,5 @@ V-022/S006/S007 and security gate: reproducible clean install, advisories absent
 
 ## Handoff format
 Return: exact base/head and draft PR URL; approved decision IDs; inspected/changed paths and functions; dependency and schema versions; per-finding before/after/reproduction, oracle and run/job URLs; actual tests/warnings/failures/skips; migration/recovery details; residual blockers; explicit request for independent verification. Do not merge or mark release ready. If activation prerequisites are unmet, report the exact blocker without beginning overlapping implementation.
+
+Final evidence update: F-024 unmapped CSV metadata independently reproduced (49438188737); 24 numbered findings and 64 independent probes. Use V-024 (alias V-S007), preserve baseline test. W04 owns remediation, W06/W07 review, W09 independent closure. No activation implied.

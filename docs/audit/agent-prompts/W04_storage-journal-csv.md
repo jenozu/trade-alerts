@@ -5,7 +5,7 @@ You are a future remediation development agent for MNQ Live First v1.3. **This i
 ## Assignment and activation gate
 Independent of live feed fix, after authorization.
 
-**Findings and requirements:** F-013, F-014, F-017 ledger portion, S-007 privacy; REC-01–04, FIN-01–05.
+**Findings and requirements:** F-013, F-014, F-017 ledger portion, F-024 (formerly S-007) privacy; REC-01–04, FIN-01–05.
 
 **Exclusive scope:** src/session_storage.py, src/session_storage_v1.sql, src/trading_journal.py, src/journal_csv.py, storage/journal tests. W06 owns workspace backend router; coordinate endpoint patch. W01 owns recorder/app lifecycle.
 
@@ -19,3 +19,5 @@ V-013/014/017/S007: clean/unclean recovery, immutable prior cutoff/digest, rollb
 
 ## Handoff format
 Return: exact base/head and draft PR URL; approved decision IDs; inspected/changed paths and functions; dependency and schema versions; per-finding before/after/reproduction, oracle and run/job URLs; actual tests/warnings/failures/skips; migration/recovery details; residual blockers; explicit request for independent verification. Do not merge or mark release ready. If activation prerequisites are unmet, report the exact blocker without beginning overlapping implementation.
+
+Final evidence update: F-024 unmapped CSV metadata independently reproduced (49438188737); 24 numbered findings and 64 independent probes. Use V-024 (alias V-S007), preserve baseline test. W04 owns remediation, W06/W07 review, W09 independent closure. No activation implied.
