@@ -1,0 +1,42 @@
+name: Audit canonical contract and transition boundaries
+on:
+  push:
+    branches: [audit/live-first-v1.3]
+    paths:
+      - 'tests/audit/test_contract_boundary_independent.py'
+      - '.github/workflows/audit-contract-boundaries.yml'
+permissions:
+  contents: read
+jobs:
+  independent:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: audit
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: '027108f2ab62acfc59a7cb6c97bf6b51968882ec'
+          path: production
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify and install
+        working-directory: production
+        run: |
+          git rev-parse HEAD
+          test "$(git rev-parse HEAD)" = '027108f2ab62acfc59a7cb6c97bf6b51968882ec'
+          python -m pip install -r requirements.txt jsonschema==4.23.0
+      - name: Independent probes
+        working-directory: production
+        run: |
+          mkdir -p tests/audit
+          cp ../audit/tests/audit/test_contract_boundary_independent.py tests/audit/
+          python -m pytest -vv tests/audit/test_contract_boundary_independent.py
+      - name: Additional original fixtures
+        if: always()
+        working-directory: production
+        run: python -m pytest -q tests/test_live_setup_state.py tests/test_session_storage.py

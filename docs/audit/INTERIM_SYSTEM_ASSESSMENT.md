@@ -1,0 +1,27 @@
+# Live First v1.3 — independent interim system assessment
+**Verdict: NO-GO for live trading reliance or production acceptance.** The audit has substantive evidence across Batches 1–6; Batch 7 preliminary assessment only. All findings are open. This is not an assertion about strategy profitability, not a claim that every valid entry is missed, and not approval to change production or historical research.
+Pinned application PR34: 027108f2ab62acfc59a7cb6c97bf6b51968882ec. Pinned Topstep PR1: 0b0accf960764fb65a2fcc126d5a7c1e5c6cc442. Audit-only draft PR35.
+## Evidence and maturity
+- 48 distinct independently authored probes verified at checkpoint: 33 opening/strategy/runtime + 3 identity/feed + 11 storage/replay + 1 Topstep diagnostic. These include defect reproductions; passing does not mean fixes.
+- 315 selected original application tests (228 strategy/contract + 87 storage/replay) verified at exact PR34. Original Topstep 37 Node + 7 Python and mock browser pass, separately. Pending dashboard, runtime and additional contract probes are excluded.
+- Four synthetic directional fixture histories, 36 sequential opening cutoffs, all WAIT; only two preferred scenarios in bearish reversal, no alternative or ENTRY VALID. Fixtures not golden entry labels; positive pipeline acceptance unproven.
+- 11,968-bar synthetic engine-only warmup 25.859s and 25.458s vs configured 15s receipt freshness. Not live or Windows latency.
+## Prioritized remediation proposals (not authorized implementation)
+|Priority|Findings / coverage|Acceptance evidence required|
+|---|---|---|
+|P0 feed recovery and freshness|F-001,005,006,007,012|Inspect owner local 3645b6c; exact contract and explicit observation start; receipt-aware backfill without rewriting prior publications; no stitched or fabricated data; batch/delta/burst tests, controlled reconnect and rollover, sustained local Windows receipt-to-display measurement|
+|P0 scenario correctness|F-002,004,008,009,010,011; S-001–004|Owner-approved separate Live First policy (not legacy research edits); stable scenario identity; bind exact level/source/time to sweep, displacement, MSS/BOS, acceptance, retest and post-hold micro BOS; explicit invalidation; real candle-derived long/short reversal and continuation positive, incomplete, failed, stale and future suffix tests; 09:25/09:28 conditional plans without entry authorization|
+|P0 indicator/provenance|F-003 and external parity|Original TradingView exported inputs/outputs per timeframe; verify Wilder smoothing/warmup, strict thresholds, boundaries; exact strategy code/config/dataset/schema identity in immutable snapshot|
+|P1 recording/replay/finance|F-013–017|Record clean restart gaps; check action timestamps transactionally; explicit correction lineage; quantity-aware MFE/MAE and separate post-exit horizon; separate recorded-observation playback from explicitly modeled practice; no backdated receipts or invented fills; provider retention only with written permission|
+|P1 application/UI|F-018–020|Render canonical active vs stale/invalidated layers, both scenarios, unchanged target identity, strict timestamp and stream validation, daily chart/user drawings design approval; actual synthetic browser/localhost integration|
+|P1 security/platform|S-006/007 and unverified platform|Sanitize report and raw import fields, prove least privilege, local trust boundary and no external side effects; owner written approval for exact real platform access; real compatibility evidence separately; no real order access or execution|
+## Batch disposition
+1. Strategy: substantial review and component probes, acceptance blocked; true complete OHLC scenarios not demonstrated; policy approval and TradingView parity missing.
+2. Market/runtime: substantial review and reproduction, acceptance blocked; local patch, approved gaps/rollover, actual Windows burst/latency unknown.
+3. Storage/finance: key independent accounting and causal checks pass; F-013–015 open; complete corruption/recovery, CSV and journal coverage not claimed.
+4. Replay/coach: synthetic blind/hindsight checks pass; F-016/017 and missing scale-out/post-exit metrics open; actual recorder-to-replay compatibility unproven.
+5. Dashboard: source inspection identifies F-018–020; pending independent browser results; remaining workspace view/render paths and real application integration not fully reviewed.
+6. Security/Topstep: reviewed read-only/loopback/synthetic controls, one independent report sentinel confirms local boundary; no security sign-off, no actual platform test or retention approval.
+7. Preliminary assessment only; final approval blocked by above. Do not convert counts to percentage.
+## Next evidence and owner decisions
+Independent CI: inspect remaining jobs in runs 49428517909 and 49428517893 and new contract run; distinguish original regressions, synthetic probe successes and actual repairs. Review outstanding assertions, full schema/producer semantic parity and remaining dashboard workspace source; record exact limitations. Owner decisions: agree target and risk policy, confirmation/invalidation semantics, planning vs entry times, exact-contract rollover observation boundary/closed intervals, original Pine export, post-exit measurement horizon, written data retention and chart permissions. Owner-reported Windows 45-test result and 12,286 fetched candles remain externally reported, not audited. No cross-contract stitching, credential access, provider network experiments, or live chart modifications.
