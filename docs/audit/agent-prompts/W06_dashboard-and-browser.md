@@ -19,3 +19,6 @@ V-018–021/023: original harness green exact candidate, decoder negative tests,
 
 ## Handoff format
 Return: exact base/head and draft PR URL; approved decision IDs; inspected/changed paths and functions; dependency and schema versions; per-finding before/after/reproduction, oracle and run/job URLs; actual tests/warnings/failures/skips; migration/recovery details; residual blockers; explicit request for independent verification. Do not merge or mark release ready. If activation prerequisites are unmet, report the exact blocker without beginning overlapping implementation.
+
+### Final original-methodology clarification
+Consume W02 approved versioned D28/D29 and refined D10/D21 context only: render named internal range/location, entry-zone eligibility and no-man's-land WAIT reason; separate HTF supply/demand/OB/FVG identities, TF/lifecycle and displacement-linked entry zone; both scenarios and conditional reclaim/invalidations; concise prospective plan and price milestones only. Never calculate independent strategy, relabel generic S/R as OB, show inferred partial taken/closed or auto stop movement. W03 unchanged signed classification. Respect canonical layer readability and all existing scope/permissions. R-LOC/HTF/MGMT supplement V-018/021/023, not new feature activation.

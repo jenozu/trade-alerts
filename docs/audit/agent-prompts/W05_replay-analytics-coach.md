@@ -19,3 +19,6 @@ V-015/016/017: independent mirrored multi-fill excursion oracle, exact quantitie
 
 ## Handoff format
 Return: exact base/head and draft PR URL; approved decision IDs; inspected/changed paths and functions; dependency and schema versions; per-finding before/after/reproduction, oracle and run/job URLs; actual tests/warnings/failures/skips; migration/recovery details; residual blockers; explicit request for independent verification. Do not merge or mark release ready. If activation prerequisites are unmet, report the exact blocker without beginning overlapping implementation.
+
+### Final original-methodology clarification
+D21/D24 compare historical TP1/halfway BE, partials/runner with newer banked +1R/second BOS if planned. Apply only approved scenario-specific contemporaneous plan and recorded actual execution/stop/reason; distinguish price touch, actual partial, theoretical halfway, BE cost model and post-exit movement. No hindsight blame, inferred fills/positions, automatic advice/actions or new management engine. When permitted, synthetic practice can evaluate the explicit approved plan using existing assumptions and categories; preserve uncertainty and no-target/one-contract cases. Wait W02 policy/W04 ledger; R-MGMT under V-014/015/017 and existing coach/replay acceptance.

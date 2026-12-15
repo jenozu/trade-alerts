@@ -19,3 +19,6 @@ Genuine matching original reference all six frames; independent oracle exact TR/
 
 ## Handoff format
 Return: exact base/head and draft PR URL; approved decision IDs; inspected/changed paths and functions; dependency and schema versions; per-finding before/after/reproduction, oracle and run/job URLs; actual tests/warnings/failures/skips; migration/recovery details; residual blockers; explicit request for independent verification. Do not merge or mark release ready. If activation prerequisites are unmet, report the exact blocker without beginning overlapping implementation.
+
+### Final original-methodology clarification
+Read ORIGINAL_STRATEGY_RECONCILIATION.md and amended D19. Historical smc outline.docx pp.7–9 describes a signed composite/gauge and ±1.4 high-confidence filter, but no reproducible formula/seed/weights; PRD and rules silent on numerical SNR. This is not evidence to replace the current signed Wilder ATR14 / strict ±1.25 baseline or merge with unsigned SNR. Reference parity requires genuine matching Pine output, six frames and exact timestamps; distinguish classification threshold from any separately owner-approved eligibility gate (W02). Support approved D29 timeframe inputs without inventing daily/OB schema or changing aggregation unilaterally. R-MANDATORY/V-SNR acceptance, no new indicator or threshold implementation without approval.
