@@ -20,6 +20,9 @@ test('retained publication during recalculation is context only',async({page})=>
  const response=await page.request.get('/fixtures/bullish_continuation.json');
  expect(response.ok()).toBeTruthy();
  const bundle=await response.json();
+ // This test mocks the runtime endpoint, not the fixture loader. Use the
+ // runtime synthetic provenance in this mock only; retain production validation.
+ bundle.snapshot.provenance={...bundle.snapshot.provenance,analysis_origin:'engine_reconstructed'};
  let status='ready';
  await page.route('**/api/state',route=>route.fulfill({json:{mode:'synthetic',status,bundle}}));
  await page.goto('/?runtime=1');
