@@ -16,6 +16,8 @@ export type ContextPublication={version:1;snapshot_id:string;session_id:string;i
 export type ContextBundle=Bundle&{contextual_levels?:ContextPublication};
 const fail=()=>{throw Error('Invalid contextual publication')};
 const utc=(x:unknown):number=>typeof x==='string'&&/T.*(?:Z|\+00:00)$/.test(x)?Date.parse(x):NaN;
+// JavaScript dates have millisecond precision; Python UTC can include microseconds.
+const ageMatches=(actual:number|null,expected:number|null)=>actual===null||expected===null?actual===expected:Number.isFinite(actual)&&Number.isFinite(expected)&&Math.abs(actual-expected)<0.001001;
 const tick=(x:number)=>Number.isFinite(x)&&Number.isInteger(x*4);
 const identity=(a:Snapshot['instrument'],b:Snapshot['instrument'])=>a.symbol===b.symbol&&a.contract_id===b.contract_id&&a.contract_name===b.contract_name&&a.rollover_id===b.rollover_id&&a.data_source===b.data_source&&a.metadata_verified===b.metadata_verified;
 const sameZone=(a:Zone,b:Zone)=>a.lower===b.lower&&a.upper===b.upper;
@@ -27,11 +29,11 @@ export function readContextBundle(b:ContextBundle,mode='fixture'):ContextBundle{
  const cutoff=utc(s.as_of_utc);
  if(!c||c.version!==1||c.snapshot_id!==s.snapshot_id||c.session_id!==s.session_id||c.as_of_utc!==s.as_of_utc||!identity(c.instrument,s.instrument)||c.trading_date!==s.session_et.trading_date||c.last_completed_utc!==(s.last_completed_candle?.close_utc??null)||typeof c.fresh!=='boolean'||!Array.isArray(c.entries))fail();
  const f=c.market_feed,age=c.last_completed_utc===null?null:(cutoff-utc(c.last_completed_utc))/1000;
- if(!f||f.completed_age_seconds!==age||(age!==null&&(!Number.isFinite(age)||age<0))||
+ if(!f||!ageMatches(f.completed_age_seconds,age)||(age!==null&&(!Number.isFinite(age)||age<0))||
   !['fresh','stale','degraded','unknown'].includes(f.freshness)||!['connected','disconnected','reconnecting','unknown'].includes(f.connection)||
-  (f.last_received_utc===null?(f.age_seconds!==null||f.freshness==='fresh'):(!known(f.last_received_utc,cutoff)||f.age_seconds!==(cutoff-utc(f.last_received_utc))/1000))||
+  (f.last_received_utc===null?(f.age_seconds!==null||f.freshness==='fresh'):(!known(f.last_received_utc,cutoff)||!ageMatches(f.age_seconds,(cutoff-utc(f.last_received_utc))/1000)))||
   (f.max_completed_age_seconds!==null&&(!Number.isFinite(f.max_completed_age_seconds)||f.max_completed_age_seconds<0)))fail();
- if(c.fresh&&(!s.last_completed_candle?.completed||!known(s.last_completed_candle.received_at_utc,cutoff)||f.last_received_utc===null||utc(f.last_received_utc)<utc(s.last_completed_candle.received_at_utc)||f.connection!=='connected'||f.freshness!=='fresh'||age===null||f.max_completed_age_seconds===null||age>f.max_completed_age_seconds||(!c.instrument.metadata_verified&&c.instrument.data_source!=='synthetic')))fail();
+ if(c.fresh&&(!s.last_completed_candle?.completed||!known(s.last_completed_candle.received_at_utc,cutoff)||f.last_received_utc===null||utc(f.last_received_utc)<utc(s.last_completed_candle.received_at_utc)||f.connection!=='connected'||f.freshness!=='fresh'||age===null||f.max_completed_age_seconds===null||f.completed_age_seconds===null||f.completed_age_seconds>f.max_completed_age_seconds||(!c.instrument.metadata_verified&&c.instrument.data_source!=='synthetic')))fail();
  const ids=new Set<string>(),levelIds=new Set<string>();
  for(const e of c.entries){
   const l=e.level,d=e.drawing;

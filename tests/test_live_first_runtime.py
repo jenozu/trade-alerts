@@ -200,7 +200,7 @@ def test_display_state_is_published_beside_the_recorded_bundle():
         source.step(); runtime.consume(source.view())
         state=runtime.publication.get()
         assert state["bundle"],(state,runtime.last_error)
-        display_keys={"warmup","warmup_snr","analysis_gate","provider_feed"}
+        display_keys={"warmup","warmup_snr","analysis_gate","provider_feed","contextual_levels","contextual_processing_ms"}
         assert set(state["display"])==display_keys
         assert not display_keys & set(state["bundle"])
         assert recorder.published[-1]==state["bundle"]

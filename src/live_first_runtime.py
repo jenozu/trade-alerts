@@ -12,6 +12,7 @@ from src.live_contracts import (TIMEFRAMES, utc, validate_candle_series,
     validate_candle, validate_instrument, validate_snapshot, same_metadata,
     source_namespace, canonical_bytes)
 from src.live_first_analysis import ContinuousAnalysis
+from src.contextual_runtime import contextual_display, diagnostic_only_feed
 from src.signed_snr import build_multitimeframe_signed_snr, PERIOD as SNR_PERIOD
 from structure import load_strategy_config
 from sessions import load_sessions_config
@@ -180,7 +181,8 @@ class Orchestrator:
                 self.failed=True
                 raise ValueError("prefix_changed_restart_required")
             if self.failed: raise ValueError("restart_required")
-            if feed["freshness"]!="fresh" or feed["connection"]!="connected":
+            diagnostic_only=diagnostic_only_feed(feed)
+            if (feed["freshness"]!="fresh" or feed["connection"]!="connected") and not diagnostic_only:
                 self.block(feed.get("reason") or "feed_unhealthy"); return
             if self.last_cutoff is not None and cutoff<=self.last_cutoff:
                 return
@@ -191,13 +193,14 @@ class Orchestrator:
                 self._new_engine(inst,key,feed['max_completed_age_seconds'])
                 self.prefix=prior
             self.was_blocked=False
-            if self.prefix and len(rows)==len(self.prefix) and preview==self.last_preview:
-                # Refresh liveness without recalculating. Live clients also
-                # enforce actual completed-bar age in the API.
+            if self.prefix and len(rows)==len(self.prefix) and preview==self.last_preview and not diagnostic_only:
+                # A retained snapshot is not a new observation. Never renew its
+                # lease or provider deadline; reevaluate at a minute boundary.
                 current=self.publication.get()
-                if current.get("bundle"):
-                    if self.mode=="live": current["provider_expires_utc"]=view.get("provider_expires_utc")
-                    self.publication.set(current); return
+                if (current.get("bundle") and self.last_cutoff is not None
+                        and bucket(cutoff,1)==bucket(self.last_cutoff,1)
+                        and current.get("display",{}).get("contextual_levels",{}).get("fresh")):
+                    return
             self.publication.updating(self.mode)
             counts=range(len(self.prefix)+1,len(rows)+1) if self.prefix else [len(rows)]
             if len(rows)==len(self.prefix): counts=[len(rows)]
@@ -214,11 +217,20 @@ class Orchestrator:
                     raise ValueError('nonmonotonic_processing_clock')
                 p=preview if final else None
                 if p and stamp(p["close_utc"])<=at: p=None
-                frames,previews,gaps=aggregate(part,p,inst,at.isoformat(),self.approved)
-                snr=build_multitimeframe_signed_snr(frames,instrument=inst,as_of_utc=at.isoformat(),
-                    provisional_by_timeframe={k:v for k,v in previews.items() if v is not None},
-                    known_closed_gaps_by_timeframe=gaps)
-                ready=all(r["availability"]=="available" for r in snr["completed"].values())
+                if diagnostic_only:
+                    # Preserve a canonical NO ANALYSIS snapshot for stale, per-window
+                    # diagnostics without relaxing the existing aggregation gap gate.
+                    from src.live_first_analysis import unavailable_snr
+                    frames={tf:(part if tf=="1m" else []) for tf in TIMEFRAMES}
+                    previews={tf:(p if tf=="1m" else None) for tf in TIMEFRAMES}
+                    snr=dict(completed={tf:unavailable_snr(tf) for tf in TIMEFRAMES},
+                             provisional={tf:None for tf in TIMEFRAMES},alignment=None)
+                else:
+                    frames,previews,gaps=aggregate(part,p,inst,at.isoformat(),self.approved)
+                    snr=build_multitimeframe_signed_snr(frames,instrument=inst,as_of_utc=at.isoformat(),
+                        provisional_by_timeframe={k:v for k,v in previews.items() if v is not None},
+                        known_closed_gaps_by_timeframe=gaps)
+                ready=not diagnostic_only and all(r["availability"]=="available" for r in snr["completed"].values())
                 # Nonfinal catch-up prefixes are not current market state.
                 connection="connected" if ready and final else "disconnected"
                 s=self.engine.update(part,as_of_utc=at.isoformat(),connection=connection,
@@ -236,16 +248,31 @@ class Orchestrator:
                     # Warmup/gate/provider-feed state is display-only. It is published
                     # beside the bundle, never inside it, so the published bundle is
                     # exactly the recorded bundle (session storage protocol).
-                    display=readiness(snr["completed"],frames,feed,ready)
+                    context_started=monotonic()
+                    # The sidecar is derived from the full exact prefix and the
+                    # observation feed, never the strategy-gated snapshot feed.
+                    context=contextual_display(s,part,view,mode=self.mode,
+                        sessions=self.sessions,approved=self.approved)
+                    display=readiness(snr["completed"],frames,context["market_feed"],ready)
+                    display["contextual_levels"]=context
+                    display["contextual_processing_ms"]=(monotonic()-context_started)*1000
+                    bundle["processing_ms"]=(monotonic()-started)*1000
                     if self.mode=="live":
                         deadline=view.get("provider_expires_utc")
-                        if deadline is None or datetime.now(UTC)>=stamp(deadline):
+                        now=datetime.now(UTC)
+                        if deadline is None or now>=stamp(deadline):
                             self.block("trade_receipt_expired"); return
-                    status="ready" if ready and s["feed"]["freshness"]=="fresh" else "warming_up_or_degraded"
+                        last=s["last_completed_candle"]; bound=context["market_feed"]["max_completed_age_seconds"]
+                        if last is None or bound is None or (now-stamp(last["close_utc"])).total_seconds()>bound:
+                            self.block("completed_bar_expired"); return
+                    status="ready" if ready and s["feed"]["freshness"]=="fresh" and context["fresh"] else "warming_up_or_degraded"
                     self.publication.set(dict(mode=self.mode,status=status,bundle=bundle,display=display,
                         provider_expires_utc=view.get("provider_expires_utc") if self.mode=="live" else None))
                     if self.recorder: self.recorder.publish(deepcopy(bundle))
             self.prefix=list(rows); self.last_preview=deepcopy(preview)
+            # A degraded diagnostic publication cannot carry a strategy thesis
+            # into recovery. The ordinary recovery path resets the dataset.
+            if diagnostic_only: self.was_blocked=True
         except Exception as exc:
             # Do not expose provider exceptions, raw events, or stale signals.
             self.last_error=str(exc) if self.mode!="live" else type(exc).__name__
