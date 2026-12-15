@@ -1,0 +1,92 @@
+name: Audit bounded security dependency and coverage evidence
+on:
+  push:
+    branches: [audit/live-first-v1.3]
+    paths:
+      - 'tests/audit/redacted_history_scan.py'
+      - '.github/workflows/audit-security-coverage.yml'
+permissions:
+  contents: read
+jobs:
+  security:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: audit
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: '027108f2ab62acfc59a7cb6c97bf6b51968882ec'
+          fetch-depth: 0
+          path: production
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Bounded redacted history scan
+        working-directory: production
+        run: |
+          test "$(git rev-parse HEAD)" = '027108f2ab62acfc59a7cb6c97bf6b51968882ec'
+          python ../audit/tests/audit/redacted_history_scan.py
+      - name: Resolve and audit Python dependencies (no provider calls)
+        working-directory: production
+        run: |
+          python -m venv "$RUNNER_TEMP/runtime-env"
+          "$RUNNER_TEMP/runtime-env/bin/python" -m pip install -r requirements.txt -r requirements-live-integration.txt
+          "$RUNNER_TEMP/runtime-env/bin/python" -m pip freeze > "$RUNNER_TEMP/audit-resolved.txt"
+          python -m pip install pip-audit
+          set +e
+          python -m pip_audit -r "$RUNNER_TEMP/audit-resolved.txt" --no-deps --disable-pip --format json --output "$RUNNER_TEMP/python-advisories.json"
+          RC=$?
+          set -e
+          python - "$RC" <<'PY'
+          import json,sys,os,pathlib
+          p=pathlib.Path(os.environ["RUNNER_TEMP"])/"python-advisories.json"
+          if not p.exists(): print("AUDIT_PYTHON_ADVISORY_UNAVAILABLE",sys.argv[1]);sys.exit(0)
+          a=json.loads(p.read_text())
+          print("AUDIT_PYTHON_ADVISORIES",json.dumps(dict(returncode=int(sys.argv[1]),packages=[dict(name=x.get("name"),version=x.get("version"),advisories=[v["id"] for v in x.get("vulns",[])],skipped=x.get("skip_reason") is not None) for x in a.get("dependencies",[]) if x.get("vulns") or x.get("skip_reason")],resolved=len(a.get("dependencies",[])))))
+          PY
+      - name: Resolve and audit npm dependencies (ephemeral lock)
+        working-directory: production/dashboard
+        run: |
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          set +e
+          npm audit --json > "$RUNNER_TEMP/npm-advisories.json"
+          RC=$?
+          set -e
+          node - "$RC" <<'JS'
+          const fs=require('fs'),p=process.env.RUNNER_TEMP+'/npm-advisories.json';
+          const a=JSON.parse(fs.readFileSync(p,'utf8'));
+          console.log('AUDIT_NPM_ADVISORIES',JSON.stringify({returncode:Number(process.argv[2]),counts:a.metadata?.vulnerabilities??null,packages:Object.entries(a.vulnerabilities??{}).map(([name,v])=>({name,severity:v.severity,range:v.range,advisories:v.via.filter(x=>typeof x==='object').map(x=>({id:x.source,url:x.url}))})),error:!!a.error}));
+          JS
+  coverage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '027108f2ab62acfc59a7cb6c97bf6b51968882ec'
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Selected original synthetic tests with branch coverage
+        run: |
+          test "$(git rev-parse HEAD)" = '027108f2ab62acfc59a7cb6c97bf6b51968882ec'
+          python -m pip install -r requirements.txt -r requirements-live-integration.txt coverage
+          python -m coverage run --branch --source=src -m pytest -q tests/test_live_contracts.py tests/test_signed_snr.py tests/test_live_projectx.py tests/test_live_setup_state.py tests/test_session_storage.py tests/test_trading_journal.py tests/test_performance_analytics.py tests/test_market_replay.py tests/test_trading_coach.py tests/test_coach_replay.py tests/test_dashboard_workspace.py tests/test_dashboard_practice.py
+          python -m coverage json -o "$RUNNER_TEMP/coverage.json"
+          python - <<'PY'
+          import json,os,pathlib
+          x=json.loads((pathlib.Path(os.environ["RUNNER_TEMP"])/"coverage.json").read_text())
+          names={"live_contracts.py","signed_snr.py","live_projectx.py","live_first_analysis.py","live_setup_state.py","live_first_runtime.py","live_first_app.py","session_storage.py","trading_journal.py","journal_csv.py","performance_analytics.py","market_replay.py","blind_practice.py","trading_coach.py","coach_education.py","coach_replay.py","dashboard_workspace.py","dashboard_projections.py","dashboard_practice.py"}
+          f={k:v["summary"] for k,v in x["files"].items() if pathlib.Path(k).name in names}
+          keys=["num_statements","covered_lines","num_branches","covered_branches"]
+          totals={k:sum(v.get(k,0) for v in f.values()) for k in keys}
+          print("AUDIT_SCOPED_COVERAGE",json.dumps(dict(files=f,totals=totals,missing_names=sorted(names-{pathlib.Path(k).name for k in f})),sort_keys=True))
+          PY
