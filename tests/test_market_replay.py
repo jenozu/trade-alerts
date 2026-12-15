@@ -9,7 +9,8 @@ from src.blind_practice import BlindPractice
 from src.market_replay import MarketReplay, ReplayError
 from src.session_storage import SessionStorage
 from src.trading_journal import TradingJournal
-from src.live_contracts import TIMEFRAMES
+from src.live_contracts import TIMEFRAMES, session_bucket
+from datetime import datetime
 from tests.fixtures.live_first.generate import instrument
 
 
@@ -67,7 +68,11 @@ def test_all_timeframes_are_publication_gated(tmp_path):
         sid = "six"
         store.start_session(sid,instrument(),"2026-12-10",at(-1))
         for tf,n in TIMEFRAMES.items():
-            c = bar(-60*n,20000,20002,19998,20001,tf=tf)
+            offset = -60*n
+            if tf == "4h":  # 4h candles open on a CME session boundary (02:00 ET here)
+                offset = int((session_bucket("4h", datetime.fromisoformat(at(offset)))[0]
+                              - datetime.fromisoformat(T)).total_seconds())
+            c = bar(offset,20000,20002,19998,20001,tf=tf)
             store.append_candle(sid,c,available_at_utc=T)
         store.end_session(sid,at(1))
         r = MarketReplay(store,sid,start=at(-1))

@@ -20,6 +20,88 @@ DIRECTIONS = ("bullish", "bearish", "neutral")
 SOURCES = ("synthetic", "projectx_live", "projectx_history", "recorded", "reconstructed")
 SNR_VERSION = "signed-close14-wilder-atr14-v1"
 
+# CME Globex equity-index session: opens 18:00 America/New_York, closes 17:00 the
+# next day, with the 17:00-18:00 maintenance halt between sessions. Higher
+# timeframes divide this session, not the UTC day. For 1m..1h the session buckets
+# coincide with UTC buckets (the open is on a whole hour in both EST and EDT); 4h
+# buckets open at 18:00, 22:00, 02:00, 06:00, 10:00 and 14:00 ET, and the final
+# 14:00-17:00 ET bucket is shortened to three hours by the session close. Wall
+# clock arithmetic in America/New_York keeps the boundaries correct across DST.
+SESSION_TZ = ZoneInfo("America/New_York")
+SESSION_OPEN_HOUR = 18
+SESSION_MINUTES = 23 * 60
+SESSION_ALIGNED = frozenset({"4h"})
+
+
+def _session_open(local):
+    day = local.date() if local.hour >= SESSION_OPEN_HOUR else local.date() - timedelta(days=1)
+    return datetime(day.year, day.month, day.day, SESSION_OPEN_HOUR)
+
+
+def _wall_to_utc(naive):
+    return naive.replace(tzinfo=SESSION_TZ).astimezone(timezone.utc)
+
+
+def session_bucket(timeframe, t):
+    """(open, close) UTC of the session bucket of `timeframe` containing instant t,
+    or None when t falls in the 17:00-18:00 ET halt (no bucket)."""
+    require(timeframe in TIMEFRAMES, "timeframe", "unsupported timeframe")
+    n = TIMEFRAMES[timeframe]
+    if timeframe not in SESSION_ALIGNED:
+        start = datetime.fromtimestamp(int(t.timestamp()) // (n*60) * n*60, timezone.utc)
+        return start, start + timedelta(minutes=n)
+    local = t.astimezone(SESSION_TZ).replace(tzinfo=None)
+    opened = _session_open(local)
+    offset = (local - opened).total_seconds() / 60
+    if offset >= SESSION_MINUTES:
+        return None
+    k = int(offset // n)
+    return (_wall_to_utc(opened + timedelta(minutes=n*k)),
+            _wall_to_utc(opened + timedelta(minutes=min(n*(k+1), SESSION_MINUTES))))
+
+
+def candle_close(timeframe, open_utc):
+    """Close of the candle opening at open_utc. 4h candles must open on a CME
+    session boundary; the last one of each session closes at 17:00 ET."""
+    if timeframe not in SESSION_ALIGNED:
+        return open_utc + timedelta(minutes=TIMEFRAMES[timeframe])
+    bounds = session_bucket(timeframe, open_utc)
+    require(bounds is not None and bounds[0] == open_utc, "candle", "not CME session aligned")
+    return bounds[1]
+
+
+def is_session_open(t):
+    local = t.astimezone(SESSION_TZ)
+    return (local.hour, local.minute, local.second, local.microsecond) == (SESSION_OPEN_HOUR, 0, 0, 0)
+
+
+def session_open_at_or_after(t):
+    """First CME session open (18:00 ET) at or after instant t."""
+    local = t.astimezone(SESSION_TZ).replace(tzinfo=None)
+    candidate = _wall_to_utc(_session_open(local))
+    return candidate if candidate >= t else _wall_to_utc(_session_open(local) + timedelta(days=1))
+
+
+def session_open_days_before(t, days):
+    """The 18:00 ET session open `days` calendar days before the session open t."""
+    require(is_session_open(t), "session", "session open required")
+    local = t.astimezone(SESSION_TZ).replace(tzinfo=None)
+    return _wall_to_utc(local - timedelta(days=days))
+
+
+def session_buckets_between(timeframe, start, end):
+    """Every session bucket of `timeframe` intersecting [start, end)."""
+    out, t = [], start
+    while t < end:
+        bounds = session_bucket(timeframe, t)
+        if bounds is None:  # inside the halt: jump to the next session open
+            local = t.astimezone(SESSION_TZ).replace(tzinfo=None)
+            t = _wall_to_utc(_session_open(local) + timedelta(days=1))
+            continue
+        out.append(bounds)
+        t = bounds[1]
+    return out
+
 
 class ContractError(ValueError):
     """Malformed, incompatible or causally unsafe contract."""
@@ -155,7 +237,7 @@ def validate_candle(value, instrument=None, as_of=None):
     enum(value["timeframe"], TIMEFRAMES, p)
     start, end, available, received = [utc(value[k], p+"."+k) for k in
         ("open_utc", "close_utc", "available_at_utc", "received_at_utc")]
-    require(end-start == timedelta(minutes=TIMEFRAMES[value["timeframe"]]), p, "wrong duration")
+    require(end == candle_close(value["timeframe"], start), p, "wrong duration")
     require(start <= available <= received, p, "invalid visibility times")
     require(type(value["completed"]) is bool, p, "completed boolean")
     require((end <= available) if value["completed"] else (available < end), p, "completion timing")
@@ -207,7 +289,7 @@ def validate_snr(value, as_of):
         candle = utc(value["candle_utc"], p)
         known = utc(value["available_at_utc"], p)
         require(type(value["completed"]) is bool and candle <= known <= cutoff, p, "visibility")
-        end = candle + timedelta(minutes=TIMEFRAMES[value["timeframe"]])
+        end = candle_close(value["timeframe"], candle)
         require((end <= known) if value["completed"] else (known < end), p, "completion timing")
     else:
         require(all(value[k] is None for k in ("value","direction","slope","change","candle_utc",
@@ -220,7 +302,7 @@ def validate_snr(value, as_of):
         object_fields(sample, ("candle_utc","available_at_utc","value"), p)
         t = utc(sample["candle_utc"], p)
         known = utc(sample["available_at_utc"], p)
-        require(t + timedelta(minutes=TIMEFRAMES[value["timeframe"]]) <= known <= cutoff
+        require(candle_close(value["timeframe"], t) <= known <= cutoff
                 and (previous is None or t > previous), p, "history not causal/ordered")
         number(sample["value"], p)
         if value["availability"] == "available":

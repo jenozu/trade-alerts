@@ -10,10 +10,13 @@ import re
 import time
 from urllib.parse import urlencode
 
-from src.live_contracts import validate_instrument, validate_candle, validate_candle_series, validate_feed
+from src.live_contracts import (validate_instrument, validate_candle, validate_candle_series, validate_feed,
+    TIMEFRAMES, candle_close, session_bucket, is_session_open, session_open_at_or_after,
+    session_open_days_before)
 from src.projectx_client import (
     ProjectXClient, ProjectXHTTPError, ProjectXError, normalize_bars,
     parse_datetime_utc, http_post_json, credentials_from_environment, load_simple_env,
+    HISTORY_ENDPOINT, MAX_BARS_PER_REQUEST, format_api_datetime,
 )
 
 MINUTE = timedelta(minutes=1)
@@ -132,6 +135,25 @@ class ReadOnlyREST(ProjectXClient):
     def invalidate(self):
         self._token = None
         self._issued = None
+
+    def retrieve_native_bars(self, *, contract_id, start_time, end_time, unit, unit_number, chunk_days=20):
+        """Provider-aggregated completed bars for one exact contract (read-only)."""
+        out, cursor = [], start_time
+        while cursor < end_time:
+            chunk_end = min(cursor + timedelta(days=chunk_days), end_time)
+            response = self._authorized_post(HISTORY_ENDPOINT, {
+                "contractId": contract_id, "live": self.live,
+                "startTime": format_api_datetime(cursor), "endTime": format_api_datetime(chunk_end),
+                "unit": unit, "unitNumber": unit_number, "limit": MAX_BARS_PER_REQUEST,
+                "includePartialBar": False})
+            bars = response.get("bars")
+            if not isinstance(bars, list):
+                raise FeedError("rest_api_rejected")
+            if len(bars) >= MAX_BARS_PER_REQUEST:
+                raise FeedError("history_response_truncated")
+            out.extend(b for b in bars if isinstance(b, dict))
+            cursor = chunk_end
+        return out
 
 
 class MarketHub:
@@ -255,6 +277,82 @@ def candle(instrument, start, received, o, h, l, c, v, completed):
         volume=None if v is None else size(v)), instrument, iso(received))
 
 
+# ProjectX native units: 2 = minute, 3 = hour. Native 4h bars are anchored to the
+# CME 18:00 ET session open with a shortened 14:00-17:00 ET final bar.
+NATIVE_UNITS = {"5m": (2, 5), "15m": (2, 15), "30m": (2, 30), "1h": (3, 1), "4h": (3, 4)}
+SEED_MIN_BARS = 15  # one full signed SNR warmup (PERIOD + 1)
+SEED_REJECTIONS = ("unaligned_seed_bar", "conflicting_seed_bar", "invalid_seed_bar",
+                   "snr_seed_cross_check_failed", "history_response_truncated")
+
+
+def _seed_bars(rows, start, end):
+    """Exact-minute provider bars inside [start, end); conflicting duplicates refused."""
+    out = {}
+    for raw in rows:
+        t = stamp(raw["t"])
+        if t != minute(t):
+            raise FeedError("unaligned_seed_bar")
+        if not start <= t < end:
+            continue  # API boundary inclusion is not guaranteed
+        bar = (price(raw["o"]), price(raw["h"]), price(raw["l"]), price(raw["c"]), size(raw["v"]))
+        if not bar[2] <= min(bar[0], bar[3]) <= max(bar[0], bar[3]) <= bar[1]:
+            raise FeedError("invalid_seed_bar")
+        if out.setdefault(t, bar) != bar:
+            raise FeedError("conflicting_seed_bar")
+    return dict(sorted(out.items()))
+
+
+def build_snr_seed(instrument, minute_rows, native_rows, start, end, received, max_bars):
+    """Same-contract signed SNR seed ending at `end`; both bounds CME session opens.
+
+    Higher-timeframe bars are built from the contract's 1m bars in CME session
+    buckets, allowing buckets that only partly traded (minutes without trades
+    are absent from provider history, as on the provider's own and TradingView
+    bars). Every bucket must equal the provider's native bar for that bucket
+    (identical bucket set, OHLC and volume). A disagreement (a lost minute, a
+    bucket the minute history does not reach, a misaligned bucket or a trade in
+    the halt) excludes it and everything before it: the seed is the longest
+    fully verified suffix, starting at the first session open after the latest
+    disagreement, and is refused if none remains. Nothing is forward-filled and
+    nothing is fabricated. Only the newest max_bars per timeframe are kept
+    (ATR initialization weight (13/14)**500).
+    """
+    if not (is_session_open(start) and is_session_open(end) and start < end <= received):
+        raise FeedError("invalid_seed_window")
+    minutes = _seed_bars(minute_rows, start, end)
+    built, bad = {}, [t + MINUTE for t in minutes if session_bucket("4h", t) is None]
+    for tf in TIMEFRAMES:
+        if tf == "1m":
+            continue
+        groups = {}
+        for t, b in minutes.items():
+            bounds = session_bucket(tf, t)
+            if bounds is not None:
+                groups.setdefault(bounds[0], []).append(b)
+        built[tf] = {t: (g[0][0], max(x[1] for x in g), min(x[2] for x in g), g[-1][3], sum(x[4] for x in g))
+                     for t, g in groups.items()}
+        provider = _seed_bars(native_rows[tf], start, end)
+        # A disagreeing bucket ends where the session bucket holding it ends (a
+        # misaligned provider bar is a disagreement, never a candle).
+        bad += [(session_bucket(tf, t) or (t, t + timedelta(minutes=TIMEFRAMES[tf])))[1]
+                for t in built[tf].keys() | provider.keys() if built[tf].get(t) != provider.get(t)]
+    verified = session_open_at_or_after(max(bad)) if bad else start
+    if verified >= end or not any(t >= verified for t in minutes):
+        raise FeedError("snr_seed_cross_check_failed")
+    own = dict(instrument, data_source="projectx_history")
+    def make(tf, t, bar):
+        return validate_candle(dict(instrument=own, timeframe=tf, open_utc=iso(t),
+            close_utc=iso(candle_close(tf, t)), available_at_utc=iso(received),
+            received_at_utc=iso(received), completed=True, open=bar[0], high=bar[1],
+            low=bar[2], close=bar[3], volume=bar[4]), instrument, iso(received))
+    candles = {"1m": [make("1m", t, b) for t, b in minutes.items() if t >= verified][-max_bars:]}
+    for tf, bars in built.items():
+        candles[tf] = [make(tf, t, b) for t, b in bars.items() if t >= verified][-max_bars:]
+    for tf, series in candles.items():
+        validate_candle_series(series, instrument, tf, iso(received))
+    return dict(start_utc=iso(verified), end_utc=iso(end), candles=candles)
+
+
 def ohlc(prints):
     # Exchange time, then arrival order (no documented sequence for ties).
     prices = [p for _, _, p in sorted(prints, key=lambda x: (x[0], x[1]))]
@@ -296,6 +394,10 @@ class CandleStore:
         self.preview_field_differences = dict.fromkeys(("open", "high", "low", "close"), 0)
         self.closed_previews = {}
         self.boundary_trades = {}
+        # Same-contract pre-observation signed SNR seed (in memory only).
+        self.snr_seed = None
+        self.seed_status = None
+        self.observation_start = None
 
     def clear_stream(self):
         self.trades.clear()
@@ -516,9 +618,15 @@ class ConnectionManager:
     def __init__(self, rest, *, hub_factory=MarketHub, clock=now_utc,
                  monotonic=time.monotonic, warmup_days=14, max_receipt_age=15,
                  max_completed_age=90, minimum_bars=3600, known_closed_gaps=(),
-                 rollover_start=None):
+                 rollover_start=None, snr_seed_days=0, snr_seed_max_bars=500):
         if min(warmup_days, max_receipt_age, max_completed_age, minimum_bars) <= 0:
             raise ValueError("positive settings required")
+        # Optional same-contract signed SNR seed (ATR initialization) from history
+        # before the observation start. Explicit opt-in, rollover startup only.
+        if type(snr_seed_days) is not int or snr_seed_days < 0 or type(snr_seed_max_bars) is not int \
+                or snr_seed_max_bars < SEED_MIN_BARS or (snr_seed_days and rollover_start is None):
+            raise ValueError("invalid signed SNR seed settings")
+        self.seed_days, self.seed_max_bars = snr_seed_days, snr_seed_max_bars
         # Optional, explicit rollover-based startup (see docs/LIVE_ROLLOVER_STARTUP.md).
         # None keeps the default rolling warmup window. When set, history is never
         # requested before start_utc, and only for the exact named contract: if the
@@ -559,6 +667,7 @@ class ConnectionManager:
 
     def _history(self, *, warmup=False):
         end = minute(self.clock())
+        seed_end = None
         if warmup or not self.store.bars:
             start = end - timedelta(days=self.warmup_days)
             if self.rollover_start is not None:
@@ -566,12 +675,48 @@ class ConnectionManager:
                 if self.store.instrument["contract_id"] != cid:
                     raise FeedError("rollover_start_contract_mismatch")
                 start = max(start, roll)
+                if self.seed_days:
+                    # The seed ends where observation starts, on a CME session open
+                    # so every timeframe bucket closes by it. A rolling start inside
+                    # a session moves forward to the next open (never earlier). The
+                    # store keeps that start so a refetch never precedes the seed.
+                    if self.store.observation_start is None:
+                        aligned = session_open_at_or_after(start)
+                        if aligned < end:
+                            self.store.observation_start = aligned
+                        else:
+                            self.store.seed_status = "no_session_open_in_window"
+                    if self.store.observation_start is not None:
+                        start = self.store.observation_start
+                        if self.store.seed_status is None:
+                            seed_end = start
         else:
             start = min(end - timedelta(minutes=5), max(self.store.bars) - MINUTE)
         rows = self.rest.retrieve_bars(contract_id=self.store.instrument["contract_id"],
                                        start_time=start, end_time=end)
         self.store.reconcile(rows, start=start, end=end, received=self.clock())
+        if seed_end is not None:
+            self._seed(seed_end)
         self.next_reconcile = self.mono() + 15
+
+    def _seed(self, end):
+        """One attempt per store. Failure leaves SNR warming from observed bars
+        only (the unseeded behavior); it never blocks the live feed."""
+        store, cid = self.store, self.store.instrument["contract_id"]
+        try:
+            start = session_open_days_before(end, self.seed_days)
+            minutes = self.rest.retrieve_bars(contract_id=cid, start_time=start, end_time=end)
+            native = {tf: self.rest.retrieve_native_bars(contract_id=cid, start_time=start, end_time=end,
+                                                         unit=u, unit_number=n)
+                      for tf, (u, n) in NATIVE_UNITS.items()}
+            store.snr_seed = build_snr_seed(store.instrument, minutes, native, start, end,
+                                            self.clock(), self.seed_max_bars)
+            store.seed_status = "ready"
+        except FeedError as exc:
+            store.snr_seed, store.seed_status = None, (
+                "rejected" if str(exc) in SEED_REJECTIONS else "unavailable")
+        except Exception:
+            store.snr_seed, store.seed_status = None, "unavailable"
 
     def _discover(self):
         instrument = active_instrument(self.rest.search_contracts(search_text="MNQ"))
@@ -650,7 +795,8 @@ class ConnectionManager:
         return dict(generation=self.generation, as_of_utc=iso(as_of),
                     instrument=dict(self.store.instrument), feed=feed,
                     completed=self.store.completed(as_of),
-                    provisional=self.store.provisional(as_of))
+                    provisional=self.store.provisional(as_of),
+                    snr_seed=self.store.snr_seed)
 
     def diagnostics(self):
         # No prices, market data payloads, IDs, user identity, tokens, URLs or errors.
@@ -667,7 +813,8 @@ class ConnectionManager:
                     quotes=self.store.quote_count if self.store else 0,
                     trades=self.store.trade_count if self.store else 0,
                     late=self.store.late if self.store else 0,
-                    duplicates=self.store.duplicates if self.store else 0)
+                    duplicates=self.store.duplicates if self.store else 0,
+                    snr_seed=self.store.seed_status if self.store else None)
 
 
 def local_manager(*, live, **settings):

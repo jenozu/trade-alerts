@@ -12,6 +12,10 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from src.live_first_runtime import Orchestrator,Publication,stamp
 from src.live_first_sources import Synthetic,Mock
 
+# ~90 calendar days ≈ 370 4h session bars before the observation start; the
+# newest 500 bars per timeframe are kept, so the initial ATR weight is negligible.
+SNR_SEED_DAYS = 90
+
 def load_rollover_start(path):
     """Reviewed rollover-based startup record (docs/LIVE_ROLLOVER_STARTUP.md)."""
     cfg=json.loads(Path(path).read_text(encoding="utf-8"))
@@ -52,8 +56,11 @@ def create_app(mode="synthetic", *, subscription=None, gaps=(), interval=1, work
             elif mode=="mock": source=Mock()
             else:
                 from src.live_projectx import local_manager
+                # Rollover startup seeds signed SNR ATR from the same contract's
+                # verified history before the observation start (in memory only).
                 settings={} if rollover_start is None else dict(
-                    rollover_start=rollover_start,minimum_bars=rollover_start["feed_minimum_bars"])
+                    rollover_start=rollover_start,minimum_bars=rollover_start["feed_minimum_bars"],
+                    snr_seed_days=SNR_SEED_DAYS)
                 source=local_manager(live=subscription=="live",**settings)
                 source.known_closed_gaps=tuple(gaps)
                 live_source["manager"]=source

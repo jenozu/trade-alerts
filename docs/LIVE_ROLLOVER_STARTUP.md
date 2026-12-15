@@ -87,8 +87,15 @@ bar's TR is high - low). From `src/signed_snr.py`:
 
 - First ATR: bar 14. First SNR value: **bar 15** (`close[14]` needs 14 prior closes).
 - `change` from bar 16; `slope` (3 bars) from bar 18.
-- Higher timeframes are built only from **full** UTC-aligned buckets with every
-  1m bar present. A bucket containing the daily halt never completes.
+- Higher timeframes are built only from **full** buckets with every 1m bar
+  present. Since the SNR remediation ([LIVE_FIRST_SNR_REMEDIATION.md](LIVE_FIRST_SNR_REMEDIATION.md)),
+  4h buckets are CME session aligned (18:00, 22:00, 02:00, 06:00, 10:00 ET and a
+  shortened 14:00–17:00 ET final bucket), so the daily halt no longer falls inside
+  a 4h bucket: 6 per session instead of 5.
+- In rollover mode the signed SNR is additionally seeded from the same contract's
+  verified history before the observation start, so all six timeframes are
+  available from the first view; the table and dates below describe the
+  unseeded behaviour (seed unavailable or refused).
 
 | Timeframe | Bars needed | Market time needed | Status at 2026-12-14 19:10 ET |
 |---|---|---|---|

@@ -10,7 +10,8 @@ from typing import Protocol
 
 from src.live_contracts import (TIMEFRAMES, utc, validate_candle_series,
     validate_candle, validate_instrument, validate_snapshot, same_metadata,
-    source_namespace, canonical_bytes)
+    source_namespace, canonical_bytes, digest, candle_close, session_bucket,
+    session_buckets_between, is_session_open)
 from src.live_first_analysis import ContinuousAnalysis
 from src.signed_snr import build_multitimeframe_signed_snr, PERIOD as SNR_PERIOD
 from structure import load_strategy_config
@@ -52,9 +53,11 @@ def readiness(completed_snr, frames, feed, ready):
                 provider_feed=deepcopy(feed))
 
 def aggregate(rows, preview, instrument, cutoff, approved):
-    """Use the legacy UTC full-bucket convention, not claimed TradingView parity.
-    Exclude partial closure buckets; classify missing higher buckets only if
-    each omitted bucket intersects an explicitly classified base closure.
+    """Full-bucket aggregation of live 1m rows. 1m..1h buckets are UTC buckets,
+    identical to CME session buckets; 4h buckets are CME session aligned
+    (18:00 ET open, shortened 14:00-17:00 ET final bucket, DST aware). Partial
+    buckets are excluded; missing higher buckets are classified only if each
+    omitted bucket intersects an explicitly classified base closure.
     """
     gaps = validate_candle_series(rows, instrument, "1m", cutoff)
     allowed = {(stamp(a), stamp(b)) for a,b in approved}
@@ -68,7 +71,7 @@ def aggregate(rows, preview, instrument, cutoff, approved):
             raise ValueError("overlapping_preview")
     completed, provisional, closures = {}, {}, {}
     def combine(group, tf, start, done):
-        end = start + timedelta(minutes=TIMEFRAMES[tf])
+        end = candle_close(tf, start)
         received = max(stamp(c["received_at_utc"]) for c in group)
         return validate_candle(dict(group[0], timeframe=tf, open_utc=start.isoformat(),
             close_utc=end.isoformat(), available_at_utc=received.isoformat(),
@@ -82,30 +85,71 @@ def aggregate(rows, preview, instrument, cutoff, approved):
             continue
         groups = {}
         for c in rows:
-            groups.setdefault(bucket(stamp(c["open_utc"]), n), []).append(c)
+            bounds = session_bucket(tf, stamp(c["open_utc"]))
+            if bounds is not None:  # None: a minute in the 17:00-18:00 ET halt (4h only)
+                groups.setdefault(bounds, []).append(c)
         full = []
-        for start,group in groups.items():
-            if len(group)==n and all(stamp(c["open_utc"])==start+i*MINUTE for i,c in enumerate(group)):
+        for (start,end),group in groups.items():
+            size = int((end-start)/MINUTE)
+            if len(group)==size and all(stamp(c["open_utc"])==start+i*MINUTE for i,c in enumerate(group)):
                 full.append(combine(group, tf, start, True))
         completed[tf] = full
         classified = []
         for a,b in validate_candle_series(full,instrument,tf,cutoff):
-            t,end = stamp(a),stamp(b)
-            ok = True
-            while t < end:
-                if not any(lo<t+timedelta(minutes=n) and hi>t for lo,hi in allowed):
-                    ok=False; break
-                t += timedelta(minutes=n)
-            if ok: classified.append((a,b))
+            # Each omitted bucket must intersect an explicitly approved base closure.
+            # The 17:00-18:00 ET halt holds no 4h bucket; its 1m closure is still
+            # required to be approved above.
+            if all(any(lo<hi_b and hi>lo_b for lo,hi in allowed)
+                   for lo_b,hi_b in session_buckets_between(tf, stamp(a), stamp(b))):
+                classified.append((a,b))
         closures[tf] = classified
         provisional[tf] = None
-        now = stamp(cutoff)
-        start = bucket(now,n)
-        group = list(groups.get(start,[]))
-        if preview and bucket(stamp(preview["open_utc"]),n)==start: group.append(preview)
-        if group and all(stamp(c["open_utc"])==start+i*MINUTE for i,c in enumerate(group)):
-            provisional[tf] = combine(group,tf,start,False)
+        current = session_bucket(tf, stamp(cutoff))
+        if current is not None:
+            start = current[0]
+            group = list(groups.get(current,[]))
+            if preview and session_bucket(tf, stamp(preview["open_utc"]))==current: group.append(preview)
+            if group and all(stamp(c["open_utc"])==start+i*MINUTE for i,c in enumerate(group)):
+                provisional[tf] = combine(group,tf,start,False)
     return completed, provisional, closures
+
+def seed_inputs(frames, closures, seed, instrument, cutoff):
+    """Signed SNR inputs: same-contract pre-observation seed bars + live frames.
+
+    The seed (built and cross-checked by the feed adapter) only initializes ATR
+    and the close lookback; it is never published as chart candles or given to
+    the structure engine. It must end at a CME session open S, every seed bar
+    must close by S, and live bars must open at or after S (no overlap, no
+    duplicate). Gaps inside the seed are provider no-trade intervals verified by
+    the adapter; the seed-to-live junction is classified only when the live
+    frame starts exactly at S. Any other gap stays unknown and blocks SNR.
+    Returns (candles_by_tf, gaps_by_tf); without a seed, inputs are unchanged.
+    """
+    if seed is None:
+        return frames, closures
+    if set(seed) != {"start_utc", "end_utc", "candles"} or set(seed["candles"]) != set(TIMEFRAMES):
+        raise ValueError("invalid_seed")
+    begin, end = stamp(seed["start_utc"]), stamp(seed["end_utc"])
+    if not is_session_open(end):
+        raise ValueError("seed_end_not_session_open")
+    if not is_session_open(begin) or begin >= end or any(
+            bars and stamp(bars[0]["open_utc"]) < begin for bars in seed["candles"].values()):
+        raise ValueError("invalid_seed")
+    out, gaps = {}, {}
+    for tf in TIMEFRAMES:
+        bars = seed["candles"][tf]
+        inner = validate_candle_series(bars, instrument, tf, cutoff)
+        if bars and stamp(bars[-1]["close_utc"]) > end:
+            raise ValueError("seed_overlaps_observation")
+        live = frames[tf]
+        if live and stamp(live[0]["open_utc"]) < end:
+            raise ValueError("seed_overlaps_observation")
+        junction = []
+        if bars and live and stamp(live[0]["open_utc"]) == end and stamp(bars[-1]["close_utc"]) < end:
+            junction = [(bars[-1]["close_utc"], live[0]["open_utc"])]
+        out[tf] = list(bars) + list(live)
+        gaps[tf] = list(inner) + junction + list(closures[tf])
+    return out, gaps
 
 class Publication:
     """Atomic in-memory latest envelope; expiry is independent of producer thread."""
@@ -169,7 +213,11 @@ class Orchestrator:
                 raise ValueError("mode_source_mismatch")
             cutoff=stamp(view["as_of_utc"])
             rows=view["completed"]; preview=view["provisional"]; feed=view["feed"]
-            key=(view["generation"],inst["contract_id"],inst["rollover_id"])
+            seed=view.get("snr_seed")
+            if seed is not None and self.mode=="synthetic": raise ValueError("seed_provider_only")
+            # A changed seed is a different SNR history: start a new warmup epoch.
+            key=(view["generation"],inst["contract_id"],inst["rollover_id"],
+                 None if seed is None else digest(seed))
             if self.key!=key:
                 self.block("new_contract_warmup")
                 self._new_engine(inst,key,feed["max_completed_age_seconds"])
@@ -215,9 +263,10 @@ class Orchestrator:
                 p=preview if final else None
                 if p and stamp(p["close_utc"])<=at: p=None
                 frames,previews,gaps=aggregate(part,p,inst,at.isoformat(),self.approved)
-                snr=build_multitimeframe_signed_snr(frames,instrument=inst,as_of_utc=at.isoformat(),
+                snr_frames,snr_gaps=seed_inputs(frames,gaps,seed,inst,at.isoformat())
+                snr=build_multitimeframe_signed_snr(snr_frames,instrument=inst,as_of_utc=at.isoformat(),
                     provisional_by_timeframe={k:v for k,v in previews.items() if v is not None},
-                    known_closed_gaps_by_timeframe=gaps)
+                    known_closed_gaps_by_timeframe=snr_gaps)
                 ready=all(r["availability"]=="available" for r in snr["completed"].values())
                 # Nonfinal catch-up prefixes are not current market state.
                 connection="connected" if ready and final else "disconnected"
@@ -236,7 +285,7 @@ class Orchestrator:
                     # Warmup/gate/provider-feed state is display-only. It is published
                     # beside the bundle, never inside it, so the published bundle is
                     # exactly the recorded bundle (session storage protocol).
-                    display=readiness(snr["completed"],frames,feed,ready)
+                    display=readiness(snr["completed"],snr_frames,feed,ready)
                     if self.mode=="live":
                         deadline=view.get("provider_expires_utc")
                         if deadline is None or datetime.now(UTC)>=stamp(deadline):
