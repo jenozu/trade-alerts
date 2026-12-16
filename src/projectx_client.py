@@ -197,13 +197,12 @@ def http_post_json(
                 body = response.read().decode("utf-8")
             data = json.loads(body)
         except HTTPError as exc:
-            error_body = exc.read().decode("utf-8", errors="replace")
             retryable = exc.code == 429 or 500 <= exc.code < 600
             if retryable and attempt < max_retries:
                 sleep_func(float(min(2**attempt, 30)))
                 continue
             raise ProjectXHTTPError(
-                f"ProjectX HTTP {exc.code} for {endpoint}: {error_body[:1000]}",
+                f"ProjectX HTTP {exc.code} for {endpoint}",
                 status_code=exc.code,
             ) from exc
         except URLError as exc:
@@ -211,7 +210,7 @@ def http_post_json(
                 sleep_func(float(min(2**attempt, 30)))
                 continue
             raise ProjectXError(
-                f"Could not reach ProjectX endpoint {endpoint}: {exc.reason}"
+                f"Could not reach ProjectX endpoint {endpoint}"
             ) from exc
         except json.JSONDecodeError as exc:
             raise ProjectXError(f"ProjectX returned invalid JSON for {endpoint}.") from exc
