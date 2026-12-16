@@ -136,5 +136,9 @@ with sync_playwright() as p:
     expect(page.get_by_text("Preferences saved.",exact=False)).to_be_visible()
     snap("08-settings")
     go("Live Trading")
-    expect(page.locator(".banner")).to_contain_text("Backend engine output")
+    # The mode banner is the plain .banner; UPDATING/WARMING UP status banners
+    # (.banner.updating/.banner.warming) may legitimately appear beside it.
+    mode_banner = page.locator(".banner:not(.updating):not(.warming)")
+    expect(mode_banner).to_have_count(1)
+    expect(mode_banner).to_contain_text("Backend engine output")
     browser.close()
