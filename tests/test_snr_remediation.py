@@ -9,7 +9,7 @@ import pytest
 from src.live_contracts import (ContractError, TIMEFRAMES, candle_close, session_bucket,
     session_buckets_between, session_open_at_or_after, session_open_days_before,
     validate_candle, validate_snr, validate_candle_series, SNR_VERSION)
-from src.live_first_runtime import Orchestrator, aggregate, seed_inputs
+from src.live_first_runtime import Orchestrator, aggregate, seed_inputs, runtime_snr
 from src.live_first_sources import MockREST, MockHub, history as mock_history, START as MOCK_START, FIRST
 from src.live_projectx import ConnectionManager, FeedError, build_snr_seed, NATIVE_UNITS
 from src.signed_snr import calculate_signed_snr, build_multitimeframe_signed_snr
@@ -219,8 +219,8 @@ def thin_session_rows(open_et, sessions, keep=lambda i: i % 3 != 1):
 
 
 def test_seed_is_built_from_traded_minutes_and_must_match_native_bars():
-    start, end = et(2026, 12, 10, 18), et(2026, 12, 13, 18)
-    rows = thin_session_rows(start, 2)  # Thu, Fri sessions; weekend has no data
+    start, end = et(2026, 12, 9, 18), et(2026, 12, 13, 18)
+    rows, _ = session_minutes(start, 2)  # Thu, Fri trade dates; weekend has no data
     natives = {tf: native(rows, tf) for tf in NATIVE_UNITS}
     received = end + timedelta(minutes=5)
     seed = build_snr_seed(inst(), provider_rows(rows), natives, start, end, received, 500)
@@ -231,12 +231,12 @@ def test_seed_is_built_from_traded_minutes_and_must_match_native_bars():
         if tf != "1m":
             # one candle per traded bucket (newest 500 kept), none fabricated
             assert [c["open_utc"] for c in bars] == [b["t"] for b in natives[tf]][-500:]
-    assert seed["candles"]["4h"][5]["close_utc"] == et(2026, 12, 11, 17).isoformat()
+    assert seed["candles"]["4h"][5]["close_utc"] == et(2026, 12, 10, 17).isoformat()
     assert sum(c["volume"] for c in seed["candles"]["4h"]) == 10 * len(rows)
     assert seed["start_utc"] == start.isoformat()
     # A disagreement with the provider's own bars excludes it and everything
     # before it: the seed restarts at the next session open (verified suffix).
-    second = et(2026, 12, 11, 18)
+    second = et(2026, 12, 10, 18)
     lost = rows[:100] + rows[101:]                       # minute lost in the first session
     for minute_rows, natives_used in ((lost, natives), (rows, None)):
         if natives_used is None:
@@ -256,8 +256,8 @@ def test_seed_is_built_from_traded_minutes_and_must_match_native_bars():
     shifted = deepcopy(natives); shifted["4h"] = native(rows, "1h")[::4]
     with pytest.raises(FeedError, match="snr_seed_cross_check_failed"):
         build_snr_seed(inst(), provider_rows(rows), shifted, start, end, received, 500)
-    halt_trade = provider_rows(rows) + [dict(t=et(2026, 12, 11, 17, 30).isoformat(), o=20000.0, h=20000.0, l=20000.0, c=20000.0, v=1)]
-    assert build_snr_seed(inst(), halt_trade, natives, start, end, received, 500)["start_utc"] == et(2026, 12, 11, 18).isoformat()
+    halt_trade = provider_rows(rows) + [dict(t=et(2026, 12, 10, 17, 30).isoformat(), o=20000.0, h=20000.0, l=20000.0, c=20000.0, v=1)]
+    assert build_snr_seed(inst(), halt_trade, natives, start, end, received, 500)["start_utc"] == second.isoformat()
     with pytest.raises(FeedError, match="invalid_seed_window"):
         build_snr_seed(inst(), provider_rows(rows), natives, start + timedelta(hours=1), end, received, 500)
     trimmed = build_snr_seed(inst(), provider_rows(rows), natives, start, end, received, 20)
@@ -266,44 +266,60 @@ def test_seed_is_built_from_traded_minutes_and_must_match_native_bars():
 
 
 def test_simultaneous_omissions_are_never_silently_approved():
-    """An interval missing from BOTH the 1m and the native history agrees with
-    itself, so the cross-check alone cannot see it. It must be explained."""
-    start, end = et(2026, 12, 8, 18), et(2026, 12, 10, 18)      # Tue and Wed sessions
-    rows = thin_session_rows(start, 2)
+    start, end = et(2026, 12, 8, 18), et(2026, 12, 10, 18)
+    rows, _ = session_minutes(start, 2)
     received = end + timedelta(minutes=5)
-    def seed_without(lo, hi, closures=()):
+    second = et(2026, 12, 9, 18)
+    def seed_without(lo, hi, closures=(), allow=False):
         kept = [r for r in rows if not lo <= datetime.fromisoformat(r["open_utc"]) < hi]
         return build_snr_seed(inst(), provider_rows(kept), {tf: native(kept, tf) for tf in NATIVE_UNITS},
-                              start, end, received, 500, closures)
+                              start, end, received, 500, closures,
+                              allow_historical_atr_omissions=allow)
     full = seed_without(end, end)
-    assert full["start_utc"] == start.isoformat() and full["diagnostics"]["longest_no_trade_minutes"] == 1
-    # A 2h hole in both histories mid-session: unexplained, so the seed restarts at
-    # the next session open, as for a disagreement.
-    hole = seed_without(et(2026, 12, 9, 3), et(2026, 12, 9, 5))
-    assert hole["start_utc"] == et(2026, 12, 9, 18).isoformat()
-    assert all(datetime.fromisoformat(c["open_utc"]) >= et(2026, 12, 9, 18) for v in hole["candles"].values() for c in v)
-    # The same hole in the last session leaves nothing verified: refused.
+    assert full["start_utc"] == start.isoformat()
+    assert full["diagnostics"]["unverified_omission_minutes"] == 0
+    for duration in (1, 59, 60, 120):
+        lo = et(2026, 12, 9, 3)
+        hi = lo + duration * M
+        assert seed_without(lo, hi)["start_utc"] == second.isoformat()
+        opted = seed_without(lo, hi, allow=True)
+        assert opted["start_utc"] == (start if duration <= 59 else second).isoformat()
+        assert opted["diagnostics"]["historical_atr_only"] == (duration <= 59)
+        assert opted["diagnostics"]["unverified_omission_minutes"] == (duration if duration <= 59 else 0)
+    # Leading and trailing omissions, including ones absent in BOTH histories.
+    assert seed_without(start, start + M)["start_utc"] == second.isoformat()
     with pytest.raises(FeedError, match="snr_seed_cross_check_failed"):
-        seed_without(et(2026, 12, 10, 3), et(2026, 12, 10, 5))
-    # A short no-trade run is accepted, bounded and reported, never silent.
-    short = seed_without(et(2026, 12, 9, 3), et(2026, 12, 9, 3, 50))
-    assert short["start_utc"] == start.isoformat()
-    assert 50 <= short["diagnostics"]["longest_no_trade_minutes"] <= 52   # hole plus adjacent thin minutes
-    assert short["diagnostics"]["no_trade_runs"] > 0
-    # Holiday early close: explained only by a reviewed closure.
+        seed_without(et(2026, 12, 10, 16, 59), end)
+    with pytest.raises(FeedError, match="snr_seed_cross_check_failed"):
+        seed_without(et(2026, 12, 10, 3), et(2026, 12, 10, 5), allow=True)
+    # Supplied holiday candidate cannot grant any permissions.
     early = (et(2026, 12, 9, 13), et(2026, 12, 9, 18))
-    assert seed_without(*early)["start_utc"] == et(2026, 12, 9, 18).isoformat()
-    reviewed = seed_without(*early, closures=[[early[0].isoformat(), early[1].isoformat()]])
-    assert reviewed["start_utc"] == start.isoformat() and reviewed["diagnostics"]["reviewed_closures"] == 1
-    # Every listed gap is a real gap of the seed (or the interval to the seed end).
-    for tf, bars in reviewed["candles"].items():
-        inner = validate_candle_series(bars, inst(), tf, received.isoformat())
-        trailing = [(bars[-1]["close_utc"], end.isoformat())] if bars[-1]["close_utc"] != end.isoformat() else []
-        assert [tuple(p) for p in reviewed["explained_gaps"][tf]] == inner + trailing
-    # History that stops mid-session before the seed end: the interval to the end
-    # is unexplained and the seed is refused.
-    with pytest.raises(FeedError, match="snr_seed_cross_check_failed"):
-        seed_without(et(2026, 12, 10, 9), end)
+    candidate = [[early[0].isoformat(), early[1].isoformat()]]
+    reviewed = seed_without(*early, closures=candidate)
+    assert reviewed["start_utc"] == second.isoformat()
+    assert reviewed["diagnostics"]["reviewed_closures"] == 0
+    assert reviewed["diagnostics"]["candidate_closures"] == 1
+    assert reviewed["diagnostics"]["calendar_policy"] == "regular_schedule_only"
+    # The presence of actual bars inside a candidate is not excused or erased.
+    assert seed_without(end, end, closures=candidate)["candles"] == full["candles"]
+    # Multi-run diagnostics count every retained missing minute and affected bucket.
+    missing = {start + 2*M, start + 3*M, start + 10*M}
+    kept = [r for r in rows if datetime.fromisoformat(r["open_utc"]) not in missing]
+    opted = build_snr_seed(inst(), provider_rows(kept), {tf: native(kept, tf) for tf in NATIVE_UNITS},
+                           start, end, received, 500, allow_historical_atr_omissions=True)
+    d = opted["diagnostics"]
+    assert (d["unverified_omission_runs"], d["unverified_omission_minutes"],
+            d["longest_unverified_omission_minutes"]) == (2, 3, 2)
+    assert d["affected_buckets"]["1m"] == 3 and d["affected_buckets"]["4h"] == 1
+
+
+def test_seed_session_boundaries_skip_weekend():
+    from src.live_contracts import is_session_open
+    for day in (11, 12):
+        t = et(2026, 12, day, 18)
+        assert not is_session_open(t)
+        assert session_open_at_or_after(t) == et(2026, 12, 13, 18)
+    assert session_open_days_before(et(2026, 12, 13, 18), 2) == et(2026, 12, 13, 18)
 
 
 def test_seed_inputs_refuse_gaps_the_adapter_did_not_explain():
@@ -321,7 +337,7 @@ def test_seed_inputs_refuse_gaps_the_adapter_did_not_explain():
 
 def seeded_case():
     pre_open, obs = et(2026, 12, 9, 18), et(2026, 12, 13, 18)
-    pre = thin_session_rows(pre_open, 2)                 # Wed, Thu sessions (Fri session absent)
+    pre, _ = session_minutes(pre_open, 2)                # complete Thu and Fri trade dates
     seed = build_snr_seed(inst(), provider_rows(pre), {tf: native(pre, tf) for tf in NATIVE_UNITS},
                           pre_open, obs, obs, 500)
     live, gaps = session_minutes(obs, 2)
@@ -405,7 +421,7 @@ class SeededMock:
     def __init__(self, fail=False, seed_days=7):
         rows, self.gaps = mock_history()
         pre_open = session_open_days_before(MOCK_START, seed_days)
-        pre = [r for r in provider_rows(thin_session_rows(pre_open, 5)) if datetime.fromisoformat(r["t"]) < MOCK_START]
+        pre = [r for r in provider_rows(session_minutes(pre_open, 5)[0]) if datetime.fromisoformat(r["t"]) < MOCK_START]
         self.now, self.elapsed, self.interrupted = FIRST, 0, False
         self.rest = SeedREST(lambda: self.now, rows, pre, fail)
         self.manager = ConnectionManager(self.rest, hub_factory=lambda token: MockHub(token, self),
@@ -608,3 +624,77 @@ def test_calculated_reading_on_the_threshold_is_neutral_and_consistent():
     # Pine's nine-digit comparison agree unless the value is in (1.25, 1.25+5e-10).
     assert (r["direction"] == pine_direction(r["value"])) == (not 0 < r["value"] - 1.25 < 5e-10)
     assert r["value"] == 1.25 and r["direction"] == pine_direction(r["value"]) == "neutral"
+# ---- Owner-approved A05 policy regressions -----------------------------------
+
+def test_seed_only_and_missing_current_completed_bars_never_look_current():
+    seed, frames, gaps, cutoff, obs = seeded_case()
+    at = (obs + 30*M).isoformat()
+    live, _ = session_minutes(obs)
+    subset = live[:30]
+    frames, previews, gaps = aggregate(subset, None, inst(), at, [])
+    snr, _, quality = runtime_snr(frames, previews, gaps, seed, inst(), at)
+    assert quality["status"] == "seeded"
+    assert snr["completed"]["1m"]["availability"] == "available"
+    for tf in ("1h", "4h"):
+        assert snr["completed"][tf]["availability"] != "available"
+        assert snr["completed"][tf]["candle_utc"] is None
+        assert snr["provisional"][tf] is None
+    # A missing trailing completed candle is not replaced by the last seed/live reading.
+    stale = dict(frames, **{"1m": frames["1m"][:-1]})
+    r, _, _ = runtime_snr(stale, previews, gaps, seed, inst(), at)
+    assert r["completed"]["1m"]["availability"] == "missing"
+
+
+def test_historical_exception_is_atr_only_and_never_approves_live_gap():
+    start, end = et(2026, 12, 9, 18), et(2026, 12, 13, 18)
+    historical, _ = session_minutes(start, 2)
+    historical = historical[:60] + historical[119:]  # 59 missing minutes
+    seed = build_snr_seed(inst(), provider_rows(historical),
+        {tf: native(historical, tf) for tf in NATIVE_UNITS}, start, end, end, 500,
+        allow_historical_atr_omissions=True)
+    assert seed["diagnostics"]["historical_atr_only"]
+    rows, _ = session_minutes(end)
+    for count in (14, 15, 16, 18):
+        cutoff = rows[count-1]["received_at_utc"]
+        frames, previews, gaps = aggregate(rows[:count], None, inst(), cutoff, [])
+        # Production/default runtime rejects even an internally consistent
+        # opt-in seed until a separate explicit authorization is supplied.
+        _, _, disabled = runtime_snr(frames, previews, gaps, seed, inst(), cutoff)
+        assert disabled["status"] == "seed_rejected_observed_only"
+        result, _, quality = runtime_snr(frames, previews, gaps, seed, inst(), cutoff,
+                                        allow_historical_atr_omissions=True)
+        assert quality["historical_atr_only"]
+        r = result["completed"]["1m"]
+        assert (r["availability"] == "available") == (count >= 15)
+        if count >= 15:
+            assert r["candle_utc"] == rows[count-1]["open_utc"]
+            assert (r["change"] is not None) == (count >= 16)
+            assert (r["slope"] is not None) == (count >= 18)
+            assert all(datetime.fromisoformat(v["candle_utc"]) >= end for v in r["history"])
+    with pytest.raises(ValueError, match="unclassified_base_gap"):
+        aggregate(rows[:10] + rows[69:80], None, inst(), rows[79]["received_at_utc"], [])
+
+
+def test_invalid_historical_seed_falls_back_to_observation_only():
+    seed, frames, gaps, cutoff, _ = seeded_case()
+    bad = deepcopy(seed)
+    bad["diagnostics"]["calendar_policy"] = "unverified_holiday_approved"
+    previews = {tf: None for tf in TIMEFRAMES}
+    actual, inputs, quality = runtime_snr(frames, previews, gaps, bad, inst(), cutoff)
+    plain = build_multitimeframe_signed_snr(frames, instrument=inst(), as_of_utc=cutoff,
+                                          known_closed_gaps_by_timeframe=gaps)
+    assert actual == plain and inputs == frames
+    assert quality["status"] == "seed_rejected_observed_only"
+
+
+def test_strict_runtime_rejects_even_listed_unexplained_historical_gap():
+    seed, frames, gaps, cutoff, _ = seeded_case()
+    bad = deepcopy(seed)
+    del bad["candles"]["1h"][3]
+    bars = bad["candles"]["1h"]
+    actual = validate_candle_series(bars, inst(), "1h", cutoff)
+    if bars[-1]["close_utc"] != bad["end_utc"]:
+        actual.append((bars[-1]["close_utc"], bad["end_utc"]))
+    bad["explained_gaps"]["1h"] = [list(pair) for pair in actual]
+    with pytest.raises(ValueError, match="unexplained_seed_gap"):
+        seed_inputs(frames, gaps, bad, inst(), cutoff)

@@ -1,5 +1,14 @@
 # Live First signed SNR remediation: session-aligned 4h and same-contract ATR seed
 
+> **Historical evidence — policy superseded 2026-12-16.** The observations,
+> six-sample numerical acceptance and session-alignment evidence below remain
+> scoped to the previous checkpoint. The historical omission and holiday
+> permissions described below are NOT approved for current use. The owner-
+> approved [A05 policy](A05_SNR_OWNER_POLICY.md) is authoritative: zero
+> unexplained omissions by default, no candidate holiday permission, and no
+> production opt-in to the bounded historical ATR-only exception. Historical
+> availability estimates below are not promises under the stricter policy.
+
 Baseline: `integration/live-first-core-mvp` at `6c89036d588ed687855ccd410a5e486c4ebafdb4`.
 Draft PR: jenozu/trade-alerts#39.
 

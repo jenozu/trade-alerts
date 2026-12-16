@@ -13,8 +13,8 @@
                          and a reviewed -ApprovedGaps closure file (see docs).
                          Optional -RolloverStart <reviewed JSON> starts history at the
                          verified contract roll (docs\LIVE_ROLLOVER_STARTUP.md).
-                         Optional -SeedClosures <reviewed JSON> lists holiday closures
-                         before the roll for the signed SNR seed
+                         Optional -SeedClosures <candidate JSON> lists unverified holiday
+                         intervals for diagnostics only; grants no permissions
                          (docs\LIVE_FIRST_SNR_REMEDIATION.md).
 .EXAMPLE
   .\scripts\windows\Start-TradeAlerts.ps1

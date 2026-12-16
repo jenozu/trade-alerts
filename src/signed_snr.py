@@ -42,7 +42,7 @@ def _tr(bar, previous_close):
 
 def calculate_signed_snr(candles, *, instrument, timeframe, as_of_utc,
                          provisional=None, known_closed_gaps=(), history_limit=100,
-                         expected_completed_open_utc=None):
+                         expected_completed_open_utc=None, momentum_start_utc=None):
     """Return separate completed and optional provisional wire readings.
 
     Only received data is visible at the explicit UTC cutoff. The caller supplies
@@ -50,6 +50,9 @@ def calculate_signed_snr(candles, *, instrument, timeframe, as_of_utc,
     gaps block subsequent calculation until backfilled/classified, not zero-filled.
     An optional expected completed open detects a missing trailing bar. No
     wall-clock inference of exchange sessions or freshness is made.
+    An optional momentum_start_utc makes preceding bars ATR-only: no close
+    lookback or prior SNR values from those bars enter momentum. Default
+    behavior and the signed formula are unchanged.
     """
     validate_instrument(instrument)
     require(timeframe in TIMEFRAMES, "signed_snr", "unsupported timeframe")
@@ -60,6 +63,8 @@ def calculate_signed_snr(candles, *, instrument, timeframe, as_of_utc,
     require(all(a < b for a, b in allowed), "signed_snr", "invalid closed gap")
     expected = (utc(expected_completed_open_utc, "signed_snr.expected")
                 if expected_completed_open_utc is not None else None)
+    momentum_start = (utc(momentum_start_utc, "signed_snr.momentum_start")
+                      if momentum_start_utc is not None else None)
     visible = [b for b in candles if utc(b["received_at_utc"], "candle.received") <= cutoff]
     gaps = validate_candle_series(visible, instrument, timeframe, as_of_utc)
     unknown = {(utc(a, "gap.start"), utc(b, "gap.end")) for a, b in gaps} - allowed
@@ -100,12 +105,15 @@ def calculate_signed_snr(candles, *, instrument, timeframe, as_of_utc,
         atr = _next_atr(atr, seed, tr)
         if len(seed) < PERIOD:
             seed.append(tr)
-        current = reading(bar, atr, known)
-        if current["availability"] == "available":
-            history.append({k: current[k] for k in ("candle_utc", "available_at_utc", "value")})
-        current["history"] = list(history)
-        prior_values.append(current["value"])
-        closes.append(bar["close"])
+        if momentum_start is None or start >= momentum_start:
+            current = reading(bar, atr, known)
+            if current["availability"] == "available":
+                history.append({k: current[k] for k in ("candle_utc", "available_at_utc", "value")})
+            current["history"] = list(history)
+            prior_values.append(current["value"])
+            closes.append(bar["close"])
+        else:
+            current = _empty(timeframe, "warmup", history)
         previous_close = bar["close"]
         previous_end = utc(bar["close_utc"], "candle.close")
 
@@ -123,7 +131,7 @@ def calculate_signed_snr(candles, *, instrument, timeframe, as_of_utc,
         if cutoff < end:
             require(previous_end is None or start >= previous_end,
                     "signed_snr", "provisional overlaps completed history")
-            if blocked or (previous_end is not None and start > previous_end
+            if (momentum_start is not None and start < momentum_start) or blocked or (previous_end is not None and start > previous_end
                            and (previous_end, start) not in allowed):
                 preview = _empty(timeframe, "missing", history)
             else:
@@ -154,13 +162,16 @@ def _alignment(readings):
 
 def build_multitimeframe_signed_snr(candles_by_timeframe, *, instrument, as_of_utc,
                                     provisional_by_timeframe=None, known_closed_gaps_by_timeframe=None,
-                                    expected_completed_open_by_timeframe=None, history_limit=100):
+                                    expected_completed_open_by_timeframe=None, history_limit=100,
+                                    momentum_start_by_timeframe=None):
     """Independent six-frame readings; alignment uses completed values only."""
     provisional_by_timeframe = provisional_by_timeframe or {}
     known_closed_gaps_by_timeframe = known_closed_gaps_by_timeframe or {}
     expected_completed_open_by_timeframe = expected_completed_open_by_timeframe or {}
+    momentum_start_by_timeframe = momentum_start_by_timeframe or {}
     for mapping in (candles_by_timeframe, provisional_by_timeframe,
-                    known_closed_gaps_by_timeframe, expected_completed_open_by_timeframe):
+                    known_closed_gaps_by_timeframe, expected_completed_open_by_timeframe,
+                    momentum_start_by_timeframe):
         require(not (mapping.keys() - TIMEFRAMES.keys()), "signed_snr", "unsupported timeframe")
     completed, provisional = {}, {}
     for tf in TIMEFRAMES:
@@ -170,6 +181,7 @@ def build_multitimeframe_signed_snr(candles_by_timeframe, *, instrument, as_of_u
             known_closed_gaps=known_closed_gaps_by_timeframe.get(tf, ()),
             expected_completed_open_utc=expected_completed_open_by_timeframe.get(tf),
             history_limit=history_limit,
+            momentum_start_utc=momentum_start_by_timeframe.get(tf),
         )
         completed[tf], provisional[tf] = result["completed"], result["provisional"]
     return {

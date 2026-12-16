@@ -167,7 +167,7 @@ def main():
     p=argparse.ArgumentParser(); p.add_argument("--mode",choices=["synthetic","mock","live"],default="synthetic")
     p.add_argument("--subscription",choices=["sim","live"]); p.add_argument("--approved-gaps")
     p.add_argument("--rollover-start",help="reviewed rollover startup JSON (live only)")
-    p.add_argument("--seed-closures",help="reviewed holiday closure intervals JSON before the rollover start (signed SNR seed only)")
+    p.add_argument("--seed-closures",help="unverified holiday candidate intervals JSON (diagnostic only; never grants closure permissions)")
     p.add_argument("--workspace-directory"); p.add_argument("--workspace-demo",action="store_true")
     p.add_argument("--practice-only",action="store_true"); p.add_argument("--record-synthetic",action="store_true")
     p.add_argument("--port",type=int,default=8765); a=p.parse_args()

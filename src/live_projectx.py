@@ -283,13 +283,12 @@ NATIVE_UNITS = {"5m": (2, 5), "15m": (2, 15), "30m": (2, 30), "1h": (3, 1), "4h"
 SEED_MIN_BARS = 15  # one full signed SNR warmup (PERIOD + 1)
 SEED_REJECTIONS = ("unaligned_seed_bar", "conflicting_seed_bar", "invalid_seed_bar",
                    "snr_seed_cross_check_failed", "history_response_truncated")
-# Longest run of scheduled trading minutes without any provider bar that the seed
-# accepts as a no-trade interval (thin deferred-month trading). Observed maximum in
-# the MNQH27 seed window (2026-10-16 to 2026-12-13): 27 minutes, across 7,863
-# accepted runs. A longer run inside a session, not covered by
-# a reviewed closure, is unexplained (it may be a provider omission present in
-# both the 1m and the native history) and excludes everything before it.
-SEED_MAX_NO_TRADE_MINUTES = 59
+# Owner-approved A05 policy: zero unexplained omissions by default.
+# The optional bound is historical ATR initialization only, NOT evidence of
+# no trades. Production startup has no option enabling this exception.
+SEED_MAX_HISTORICAL_ATR_OMISSION_MINUTES = 59
+SEED_CALENDAR_POLICY = "regular_schedule_only"
+SEED_POLICY_VERSION = "a05-owner-policy-v1"
 
 
 def _closed_minutes(closures):
@@ -305,17 +304,23 @@ def _closed_minutes(closures):
     return out
 
 
-def _longest_unexplained_run(a, b, closures):
-    """Longest run of scheduled trading minutes in [a, b) outside reviewed closures."""
-    longest = run = 0
+def _unexplained_minutes(a, b):
+    """Scheduled trading minutes absent from the response; no holiday override."""
     t = a
     while t < b:
-        if is_scheduled_trading_minute(t) and not any(lo <= t < hi for lo, hi in closures):
-            run += 1
-            longest = max(longest, run)
-        else:
-            run = 0
+        if is_scheduled_trading_minute(t):
+            yield t
         t += MINUTE
+
+
+def _missing_runs(minutes):
+    """Consecutive scheduled missing minutes; a halt breaks a run."""
+    previous = None
+    run = longest = 0
+    for t in minutes:
+        run = run + 1 if previous is not None and t == previous + MINUTE else 1
+        longest = max(longest, run)
+        previous = t
     return longest
 
 
@@ -337,56 +342,53 @@ def _seed_bars(rows, start, end):
 
 
 def build_snr_seed(instrument, minute_rows, native_rows, start, end, received, max_bars,
-                   closures=()):
-    """Same-contract signed SNR seed ending at `end`; both bounds CME session opens.
+                   closures=(), *, allow_historical_atr_omissions=False):
+    """Longest validated same-contract suffix, ending at the observation start.
 
-    Higher-timeframe bars are built from the contract's 1m bars in CME session
-    buckets, allowing buckets that only partly traded (minutes without trades
-    are absent from provider history, as on the provider's own and TradingView
-    bars). Every bucket must equal the provider's native bar for that bucket
-    (identical bucket set, OHLC and volume). A disagreement (a lost minute, a
-    bucket the minute history does not reach, a misaligned bucket or a trade in
-    the halt) excludes it and everything before it: the seed is the longest
-    fully verified suffix, starting at the first session open after the latest
-    disagreement, and is refused if none remains. Nothing is forward-filled and
-    nothing is fabricated. Only the newest max_bars per timeframe are kept
-    (ATR initialization weight (13/14)**500).
+    Cross-check 1m aggregation against native OHLCV, including leading and
+    trailing response boundaries. The default rejects every unexplained
+    scheduled minute, even if both histories omit it. An explicitly authorized
+    historical ATR exception may accept runs <= 59 minutes; if ANY retained
+    omission is accepted, ALL historical bars are ATR-only (no historical
+    closes, change or slope used as momentum inputs). No prices are fabricated.
 
-    Agreement alone cannot reveal an interval omitted from both the 1m and the
-    native history, so every interval without bars must also be explained: by the
-    regular halt/weekend schedule, by a reviewed closure (holiday early closes),
-    or as a no-trade run of at most SEED_MAX_NO_TRADE_MINUTES scheduled trading
-    minutes. An unexplained interval is treated like a disagreement. This includes
-    the interval from the last bar to `end`, which refuses the seed. The seed lists
-    exactly the gaps it explains; the runtime approves those and nothing else.
+    A05 D1: supplied holiday intervals are candidates only. Validate their
+    shape but grant no permissions until separately reviewed product-specific
+    CME evidence and owner approval exist. Regular CME halts/weekends only.
     """
+    if type(allow_historical_atr_omissions) is not bool:
+        raise ValueError("explicit historical ATR omission policy required")
     if not (is_session_open(start) and is_session_open(end) and start < end <= received):
         raise FeedError("invalid_seed_window")
-    closed = _closed_minutes(closures)
+    candidates = _closed_minutes(closures)
     minutes = _seed_bars(minute_rows, start, end)
-    built, bad = {}, [t + MINUTE for t in minutes if session_bucket("4h", t) is None]
-    no_trade = []
+    built, bad = {}, [t + MINUTE for t in minutes if not is_scheduled_trading_minute(t)]
+    if not minutes:
+        raise FeedError("snr_seed_cross_check_failed")
+    accepted = []
     times = list(minutes)
-    for a, b in zip([t + MINUTE for t in times], times[1:] + [end]):
-        if a < b:
-            run = _longest_unexplained_run(a, b, closed)
-            if run > SEED_MAX_NO_TRADE_MINUTES:
-                bad.append(b)
-            elif run:
-                no_trade.append((b, run))
+    bound = SEED_MAX_HISTORICAL_ATR_OMISSION_MINUTES if allow_historical_atr_omissions else 0
+    for a, b in zip([start] + [t + MINUTE for t in times], times + [end]):
+        if a >= b:
+            continue
+        omitted = list(_unexplained_minutes(a, b))
+        if _missing_runs(omitted) > bound:
+            bad.append(b)
+        elif omitted:
+            accepted.extend(omitted)
     for tf in TIMEFRAMES:
         if tf == "1m":
             continue
         groups = {}
         for t, b in minutes.items():
+            if not is_scheduled_trading_minute(t):
+                continue
             bounds = session_bucket(tf, t)
             if bounds is not None:
                 groups.setdefault(bounds[0], []).append(b)
         built[tf] = {t: (g[0][0], max(x[1] for x in g), min(x[2] for x in g), g[-1][3], sum(x[4] for x in g))
                      for t, g in groups.items()}
         provider = _seed_bars(native_rows[tf], start, end)
-        # A disagreeing bucket ends where the session bucket holding it ends (a
-        # misaligned provider bar is a disagreement, never a candle).
         bad += [(session_bucket(tf, t) or (t, t + timedelta(minutes=TIMEFRAMES[tf])))[1]
                 for t in built[tf].keys() | provider.keys() if built[tf].get(t) != provider.get(t)]
     verified = session_open_at_or_after(max(bad)) if bad else start
@@ -407,11 +409,19 @@ def build_snr_seed(instrument, minute_rows, native_rows, start, end, received, m
         if series and stamp(series[-1]["close_utc"]) < end:
             pairs.append((series[-1]["close_utc"], iso(end)))
         explained[tf] = [list(p) for p in pairs]
-    runs = [r for b, r in no_trade if b > verified]
+    omitted = [t for t in accepted if t >= verified]
+    runs = sum(i == 0 or t != omitted[i-1] + MINUTE for i, t in enumerate(omitted))
+    affected = {tf: len({session_bucket(tf, t)[0] for t in omitted}) for tf in TIMEFRAMES}
     return dict(start_utc=iso(verified), end_utc=iso(end), candles=candles,
                 explained_gaps=explained,
-                diagnostics=dict(no_trade_runs=len(runs), longest_no_trade_minutes=max(runs, default=0),
-                                 reviewed_closures=len(closed)))
+                diagnostics=dict(policy_version=SEED_POLICY_VERSION,
+                    calendar_policy=SEED_CALENDAR_POLICY, candidate_closures=len(candidates),
+                    reviewed_closures=0, unverified_omission_runs=runs,
+                    unverified_omission_minutes=len(omitted),
+                    longest_unverified_omission_minutes=_missing_runs(omitted),
+                    affected_buckets=affected,
+                    historical_atr_exception_enabled=allow_historical_atr_omissions,
+                    historical_atr_only=bool(omitted)))
 
 
 def ohlc(prints):
@@ -685,8 +695,9 @@ class ConnectionManager:
             raise ValueError("positive settings required")
         # Optional same-contract signed SNR seed (ATR initialization) from history
         # before the observation start. Explicit opt-in, rollover startup only.
-        # snr_seed_closures: reviewed exchange closures (holiday early closes) in
-        # the seed window; the regular halt/weekend schedule needs no entries.
+        # snr_seed_closures: unverified holiday candidates, never permissions.
+        # Production always uses the strict default; optional historical ATR
+        # exception is implemented/tested in the builder but not exposed here.
         if type(snr_seed_days) is not int or snr_seed_days < 0 or type(snr_seed_max_bars) is not int \
                 or snr_seed_max_bars < SEED_MIN_BARS or (snr_seed_days and rollover_start is None) \
                 or (snr_seed_closures and not snr_seed_days):
@@ -881,7 +892,9 @@ class ConnectionManager:
                     trades=self.store.trade_count if self.store else 0,
                     late=self.store.late if self.store else 0,
                     duplicates=self.store.duplicates if self.store else 0,
-                    snr_seed=self.store.seed_status if self.store else None)
+                    snr_seed=self.store.seed_status if self.store else None,
+                    snr_seed_quality=(self.store.snr_seed["diagnostics"].copy()
+                                      if self.store and self.store.snr_seed else None))
 
 
 def local_manager(*, live, **settings):

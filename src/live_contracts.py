@@ -115,21 +115,27 @@ def is_scheduled_trading_minute(t):
 
 def is_session_open(t):
     local = t.astimezone(SESSION_TZ)
-    return (local.hour, local.minute, local.second, local.microsecond) == (SESSION_OPEN_HOUR, 0, 0, 0)
+    return (local.weekday() in TRADING_SESSION_OPEN_WEEKDAYS
+            and (local.hour, local.minute, local.second, local.microsecond)
+            == (SESSION_OPEN_HOUR, 0, 0, 0))
 
 
 def session_open_at_or_after(t):
     """First CME session open (18:00 ET) at or after instant t."""
     local = t.astimezone(SESSION_TZ).replace(tzinfo=None)
     candidate = _wall_to_utc(_session_open(local))
-    return candidate if candidate >= t else _wall_to_utc(_session_open(local) + timedelta(days=1))
+    day = _session_open(local)
+    while candidate < t or not is_session_open(candidate):
+        day += timedelta(days=1)
+        candidate = _wall_to_utc(day)
+    return candidate
 
 
 def session_open_days_before(t, days):
-    """The 18:00 ET session open `days` calendar days before the session open t."""
+    """First regular session open at or after the calendar-day lookback bound."""
     require(is_session_open(t), "session", "session open required")
     local = t.astimezone(SESSION_TZ).replace(tzinfo=None)
-    return _wall_to_utc(local - timedelta(days=days))
+    return session_open_at_or_after(_wall_to_utc(local - timedelta(days=days)))
 
 
 def session_buckets_between(timeframe, start, end):

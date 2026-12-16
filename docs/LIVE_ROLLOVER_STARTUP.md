@@ -61,8 +61,9 @@ Note: CME's nominal roll date for this cycle (Thursday Dec 10, 8 days before
 the Dec 18 expiry) was not where volume actually moved. The volume crossover is
 the data-verified point.
 
-The 1,060 missing H27 minutes before the roll were **not** approved. They fall
-outside the history window and are never requested.
+The 1,060 missing H27 minutes before the roll were **not** approved for
+observation or strategy. Separate same-contract SNR initialization may request
+pre-observation history in memory, subject to the strict A05 policy.
 
 ## Approved closures: `config/live_approved_closures.2026-12-14_to_2026-12-23.json`
 
@@ -92,33 +93,27 @@ bar's TR is high - low). From `src/signed_snr.py`:
   4h buckets are CME session aligned (18:00, 22:00, 02:00, 06:00, 10:00 ET and a
   shortened 14:00–17:00 ET final bucket), so the daily halt no longer falls inside
   a 4h bucket: 6 per session instead of 5.
-- In rollover mode the signed SNR is additionally seeded from the same contract's
-  verified history before the observation start, so all six timeframes are
-  available from the first view; the table and dates below describe the
-  unseeded behaviour (seed unavailable or refused). Holiday closures in the seed
-  window come from a reviewed file (`--seed-closures`, Windows
-  `-SeedClosures config\live_seed_closures.MNQH27.json`); without it the seed
-  starts after the latest holiday.
+- In rollover mode strict same-contract history can initialize SNR before the
+  observation start. No timeframe shows a current completed reading until its
+  latest eligible observed bucket has completed. Unverified omissions default
+  to zero. Holiday candidate intervals are ignored as permissions.
 
-| Timeframe | Bars needed | Market time needed | Status at 2026-12-14 19:10 ET |
-|---|---|---|---|
-| 1m | 15 | 15 min | available |
-| 5m | 15 | 75 min | available |
-| 15m | 15 | 3 h 45 min | available |
-| 30m | 15 | 7 h 30 min | available |
-| 1h | 15 | 15 h | available |
-| 4h | 15 | 15 full 4h buckets = 5 per session × 3 sessions | **warming up, 5 / 15** |
+| Timeframe | Bars needed without a seed | Market time |
+|---|---|---|
+| 1m | 15 | 15 min |
+| 5m | 15 | 75 min |
+| 15m | 15 | 3 h 45 min |
+| 30m | 15 | 7 h 30 min |
+| 1h | 15 | 15 h |
+| 4h | 15 | 2.5 regular sessions (6 buckets/session) |
 
-With no unexplained gaps, the 4h reading becomes available after the 16:00–20:00 UTC
-bucket on **Wednesday 2026-12-16 (3:00 PM ET)**. Only then can analysis leave
-NO ANALYSIS, and only if the engine's own session-coverage and data-quality checks
-also pass.
+These are minima, not wall-clock promises. Scheduled halts, weekends, missing
+data and the actual observation start affect readiness. Change needs 16 bars;
+three-bar slope needs 18. A shorter strict seed is preferable to uncertain data.
+The influence of the initial ATR difference after N total bars is
+(13/14)^(N-14), not a bound on the actual ATR or SNR error.
 
-**Parity caveat.** The RMA keeps the influence of its seed: the seed weight is
-(13/14)^n, below 5% after about 40 bars and below 1% after about 62 bars. Readings
-from a fresh contract start follow the formula exactly but can differ from a
-chart that has years of history until about 60 bars per timeframe have passed (about
-12 sessions for 4h). Validate Pine parity only after that point.
+A05 policy details: [A05_SNR_OWNER_POLICY.md](A05_SNR_OWNER_POLICY.md).
 
 ## Dashboard behaviour while warming up
 

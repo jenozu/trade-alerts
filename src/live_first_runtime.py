@@ -11,7 +11,8 @@ from typing import Protocol
 from src.live_contracts import (TIMEFRAMES, utc, validate_candle_series,
     validate_candle, validate_instrument, validate_snapshot, same_metadata,
     source_namespace, canonical_bytes, digest, candle_close, session_bucket,
-    session_buckets_between, is_session_open)
+    session_buckets_between, is_session_open, is_scheduled_trading_minute,
+    session_open_at_or_after)
 from src.live_first_analysis import ContinuousAnalysis
 from src.signed_snr import build_multitimeframe_signed_snr, PERIOD as SNR_PERIOD
 from structure import load_strategy_config
@@ -113,15 +114,17 @@ def aggregate(rows, preview, instrument, cutoff, approved):
                 provisional[tf] = combine(group,tf,start,False)
     return completed, provisional, closures
 
-def seed_inputs(frames, closures, seed, instrument, cutoff):
+def seed_inputs(frames, closures, seed, instrument, cutoff, *,
+                allow_historical_atr_omissions=False):
     """Signed SNR inputs: same-contract pre-observation seed bars + live frames.
 
-    The seed (built and cross-checked by the feed adapter) only initializes ATR
-    and the close lookback; it is never published as chart candles or given to
+    The seed (built and cross-checked by the feed adapter) only initializes SNR.
+    Strict history may also initialize the close lookback; exception-bearing
+    history is ATR-only. It is never published as chart candles or given to
     the structure engine. It must end at a CME session open S, every seed bar
     must close by S, and live bars must open at or after S (no overlap, no
-    duplicate). The adapter lists every gap it explained (schedule, reviewed
-    closure or bounded no-trade run); the listed set must equal the seed's
+    duplicate). The adapter lists every gap it explained (regular schedule or
+    explicitly authorized historical ATR uncertainty); the list must equal the seed's
     actual gaps (plus the trailing interval to S), so an unlisted gap is refused
     rather than approved. The seed-to-live junction is classified only when the
     live frame starts exactly at S. Any other gap stays unknown and blocks SNR.
@@ -138,6 +141,21 @@ def seed_inputs(frames, closures, seed, instrument, cutoff):
     if not is_session_open(begin) or begin >= end or any(
             bars and stamp(bars[0]["open_utc"]) < begin for bars in seed["candles"].values()):
         raise ValueError("invalid_seed")
+    d = seed["diagnostics"]
+    if (not isinstance(d, dict) or type(allow_historical_atr_omissions) is not bool
+            or d.get("policy_version") != "a05-owner-policy-v1"
+            or d.get("calendar_policy") != "regular_schedule_only"
+            or d.get("reviewed_closures") != 0
+            or type(d.get("historical_atr_exception_enabled")) is not bool
+            or (d["historical_atr_exception_enabled"] and not allow_historical_atr_omissions)
+            or type(d.get("historical_atr_only")) is not bool
+            or type(d.get("unverified_omission_minutes")) is not int
+            or d["unverified_omission_minutes"] < 0
+            or d["historical_atr_only"] != bool(d["unverified_omission_minutes"])
+            or (d["historical_atr_only"] and not d["historical_atr_exception_enabled"])
+            or type(d.get("longest_unverified_omission_minutes")) is not int
+            or not 0 <= d["longest_unverified_omission_minutes"] <= min(59, d["unverified_omission_minutes"])):
+        raise ValueError("invalid_seed_policy")
     out, gaps = {}, {}
     for tf in TIMEFRAMES:
         bars = seed["candles"][tf]
@@ -151,12 +169,70 @@ def seed_inputs(frames, closures, seed, instrument, cutoff):
         listed = {(stamp(a), stamp(b)) for a, b in seed["explained_gaps"][tf]}
         if listed != {(stamp(a), stamp(b)) for a, b in list(inner) + trailing}:
             raise ValueError("unexplained_seed_gap")
+        # In strict mode a self-consistent list is not enough: every omitted
+        # interval must be entirely outside the regular trading schedule.
+        if not d["historical_atr_only"] and any(
+                is_scheduled_trading_minute(a) or session_open_at_or_after(a) < b
+                for a, b in listed):
+            raise ValueError("unexplained_seed_gap")
         junction = []
         if trailing and live and stamp(live[0]["open_utc"]) == end:
             junction = [(bars[-1]["close_utc"], live[0]["open_utc"])]
         out[tf] = list(bars) + list(live)
         gaps[tf] = list(inner) + junction + list(closures[tf])
     return out, gaps
+
+
+def expected_observed_opens(seed, cutoff):
+    """Latest regularly scheduled complete bucket, never earlier than observation.
+    A seed-only completed value is not current, even with fresh 1m data."""
+    end = stamp(seed["end_utc"])
+    cutoff = stamp(cutoff)
+    expected = {}
+    for tf in TIMEFRAMES:
+        t = cutoff.replace(second=0, microsecond=0) - MINUTE
+        while t >= end:
+            if is_scheduled_trading_minute(t):
+                bounds = session_bucket(tf, t)
+                if bounds is not None:
+                    if bounds[1] <= cutoff:
+                        break
+                    t = bounds[0] - MINUTE
+                    continue
+            t -= MINUTE
+        expected[tf] = max(end, bounds[0]).isoformat() if t >= end else end.isoformat()
+    return expected
+
+
+def runtime_snr(frames, previews, gaps, seed, instrument, cutoff, *,
+                allow_historical_atr_omissions=False):
+    """Fall back on observed candles if only the historical seed is invalid.
+    Live aggregation is already validated independently and is never retried
+    with any historical gap permission."""
+    quality = {"status": "observed_only"}
+    try:
+        inputs, allowed = seed_inputs(frames, gaps, seed, instrument, cutoff,
+            allow_historical_atr_omissions=allow_historical_atr_omissions)
+    except (ValueError, KeyError, TypeError):
+        seed = None
+        inputs, allowed = frames, gaps
+        quality = {"status": "seed_rejected_observed_only"}
+    expected, momentum_start = {}, {}
+    eligible_previews = {k:v for k,v in previews.items() if v is not None}
+    if seed is not None:
+        quality = {"status": "seeded", **seed["diagnostics"]}
+        expected = expected_observed_opens(seed, cutoff)
+        if seed["diagnostics"]["historical_atr_only"]:
+            momentum_start = {tf: seed["end_utc"] for tf in TIMEFRAMES}
+        # No historical-only or stale completed value/preview is current.
+        eligible_previews = {tf: v for tf, v in eligible_previews.items()
+                             if frames[tf] and stamp(frames[tf][-1]["open_utc"]) >= stamp(expected[tf])}
+    snr = build_multitimeframe_signed_snr(inputs, instrument=instrument, as_of_utc=cutoff,
+        provisional_by_timeframe=eligible_previews, known_closed_gaps_by_timeframe=allowed,
+        expected_completed_open_by_timeframe=expected,
+        momentum_start_by_timeframe=momentum_start)
+    return snr, inputs, quality
+
 
 class Publication:
     """Atomic in-memory latest envelope; expiry is independent of producer thread."""
@@ -247,10 +323,14 @@ class Orchestrator:
                 self.prefix=prior
             self.was_blocked=False
             if self.prefix and len(rows)==len(self.prefix) and preview==self.last_preview:
-                # Refresh liveness without recalculating. Live clients also
-                # enforce actual completed-bar age in the API.
+                # A fresh receipt does not make a seeded reading current after
+                # a new completed bucket becomes due. Recompute at minute
+                # boundaries even if the provider has not delivered another bar.
                 current=self.publication.get()
-                if current.get("bundle"):
+                actual=max(cutoff,datetime.now(UTC)) if self.mode=="live" else cutoff
+                same_minute=(self.last_cutoff is not None
+                    and actual.replace(second=0,microsecond=0)==self.last_cutoff.replace(second=0,microsecond=0))
+                if current.get("bundle") and (seed is None or same_minute):
                     if self.mode=="live": current["provider_expires_utc"]=view.get("provider_expires_utc")
                     self.publication.set(current); return
             self.publication.updating(self.mode)
@@ -270,10 +350,7 @@ class Orchestrator:
                 p=preview if final else None
                 if p and stamp(p["close_utc"])<=at: p=None
                 frames,previews,gaps=aggregate(part,p,inst,at.isoformat(),self.approved)
-                snr_frames,snr_gaps=seed_inputs(frames,gaps,seed,inst,at.isoformat())
-                snr=build_multitimeframe_signed_snr(snr_frames,instrument=inst,as_of_utc=at.isoformat(),
-                    provisional_by_timeframe={k:v for k,v in previews.items() if v is not None},
-                    known_closed_gaps_by_timeframe=snr_gaps)
+                snr,snr_frames,seed_quality=runtime_snr(frames,previews,gaps,seed,inst,at.isoformat())
                 ready=all(r["availability"]=="available" for r in snr["completed"].values())
                 # Nonfinal catch-up prefixes are not current market state.
                 connection="connected" if ready and final else "disconnected"
@@ -293,6 +370,10 @@ class Orchestrator:
                     # beside the bundle, never inside it, so the published bundle is
                     # exactly the recorded bundle (session storage protocol).
                     display=readiness(snr["completed"],snr_frames,feed,ready)
+                    display["snr_seed_quality"]=seed_quality
+                    if seed_quality.get("historical_atr_only"):
+                        for tf in TIMEFRAMES:
+                            display["warmup"][tf]["completed_bars"]=len(frames[tf])
                     if self.mode=="live":
                         deadline=view.get("provider_expires_utc")
                         if deadline is None or datetime.now(UTC)>=stamp(deadline):
