@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 EXPERIMENT_RE = re.compile(r"^EXP-(\d{3})$")
-REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
+REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 
 
 def utc_now() -> str:
@@ -36,7 +36,6 @@ def run_stream(command: list[str], *, cwd: Path, env: dict[str, str], log_handle
     )
     assert process.stdout is not None
     for line in process.stdout:
-        print(line, end="", flush=True)
         log_handle.write(line)
         log_handle.flush()
 
@@ -49,6 +48,23 @@ def git_head(project_root: Path) -> str:
     return subprocess.check_output(
         ["git", "rev-parse", "HEAD"], cwd=project_root, text=True
     ).strip()
+
+
+def create_run_dir(project_root: Path, request_id: str) -> Path:
+    """Allocate a new, non-symlink run directory within the local run root."""
+    if not REQUEST_ID_RE.fullmatch(request_id):
+        raise ValueError("Invalid request ID")
+    root = project_root.resolve() / ".automation-runs"
+    if root.is_symlink():
+        raise ValueError("Run root must not be a symlink")
+    root.mkdir(mode=0o700, exist_ok=True)
+    if root.resolve() != root:
+        raise ValueError("Run root escapes project")
+    target = root / request_id
+    target.mkdir(mode=0o700, exist_ok=False)
+    if target.is_symlink() or target.resolve().parent != root:
+        raise ValueError("Run directory escapes run root")
+    return target
 
 
 def main() -> None:
@@ -72,8 +88,7 @@ def main() -> None:
     project_root = Path(__file__).resolve().parents[2]
     python_bin = project_root / ".venv" / "bin" / "python"
     wrapper = project_root / "automation" / "experiments" / f"{experiment}.sh"
-    run_dir = project_root / ".automation-runs" / request_id
-    run_dir.mkdir(parents=True, exist_ok=False)
+    run_dir = create_run_dir(project_root, request_id)
 
     actual_sha = git_head(project_root)
     manifest = {
@@ -143,9 +158,9 @@ def main() -> None:
         return
     except Exception as exc:
         manifest["status"] = "failed"
-        manifest["error"] = f"{type(exc).__name__}: {exc}"
+        manifest["error"] = type(exc).__name__
         print(manifest["error"], file=sys.stderr, flush=True)
-        raise
+        raise SystemExit("Experiment failed; inspect the private local run record.") from None
     finally:
         manifest["exit_code"] = exit_code
         manifest["finished_at_utc"] = utc_now()
