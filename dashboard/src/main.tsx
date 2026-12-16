@@ -69,7 +69,8 @@ function App(){
  const s=bundle?.snapshot,context=bundle?.contextual_levels,gate=bundle?.analysis_gate;
  const currentContext=!!(context&&bundle&&contextFresh(context,bundle,error,integrated));
  const good=!!(s&&healthy(s)&&s.feed.max_completed_age_seconds!==null&&s.setup_state!=='NO ANALYSIS'&&(!gate||(gate.state==='ready'&&gate.not_ready.length===0))&&(!context||gate?.state==='ready')&&(!integrated||error!=='updating')&&(!context||currentContext));
- const skip=new Set<string>(context?[...Object.values(pairs).flat().map(x=>'session:'+x),...context.entries.map(e=>e.level.id)]:[]);
+ const ownedAliases=new Set<string>([...Object.values(pairs).flat(),'onh','onl','loh','lol']);
+ const skip=new Set<string>(context?[...Object.values(pairs).flat().map(x=>'session:'+x),...context.entries.map(e=>e.level.id),...(s?.liquidity??[]).filter(l=>l.source==='legacy.liquidity_registry'&&ownedAliases.has(l.label)).map(l=>l.id)]:[]);
  const visibleLines:Overlay[]=[...(context?contextOverlays(context,currentContext):[]),...(good&&s?overlays(s,skip):[])].filter(l=>visibility.includes(l.layer));
  // While warming up, warmed timeframes show validated completed SNR as context only;
  // the engine snapshot stays NO ANALYSIS and overlays/scenarios stay suppressed.

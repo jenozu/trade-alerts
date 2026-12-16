@@ -15,6 +15,18 @@ def test_runtime_session():
     source=Synthetic()
     runtime=Orchestrator(approved_gaps=source.gaps)
     evidence=[]
+    def record(v,start):
+        s=v["bundle"]["snapshot"]
+        # Read required timing from the same atomic envelope as the snapshot.
+        elapsed=v["display"]["contextual_processing_ms"]
+        assert 0 <= elapsed < float("inf")
+        evidence.append(dict(id=s["snapshot_id"],as_of=s["as_of_utc"],state=s["setup_state"],
+            scenarios=[s["preferred_scenario"],s["alternative_scenario"]],
+            pmh=next((x for x in s["levels"] if x["id"]=="session:pmh"),None),
+            provisional=s["provisional_candle"] is not None,
+            snr={tf:s["timeframes"][tf]["snr"]["value"] for tf in TIMEFRAMES},
+            processing_seconds=time.perf_counter()-start,
+            contextual_processing_ms=elapsed))
     def step():
         source.step()
         start=time.perf_counter()
@@ -30,12 +42,7 @@ def test_runtime_session():
         assert b["snapshot"]==runtime.engine.history[-1]
         for tf,bars in b["candles"].items():
             for c in bars: validate_candle(c,s["instrument"],s["as_of_utc"])
-        evidence.append(dict(id=s["snapshot_id"],as_of=s["as_of_utc"],state=s["setup_state"],
-            scenarios=[s["preferred_scenario"],s["alternative_scenario"]],
-            pmh=next((x for x in s["levels"] if x["id"]=="session:pmh"),None),
-            provisional=s["provisional_candle"] is not None,
-            snr={tf:s["timeframes"][tf]["snr"]["value"] for tf in TIMEFRAMES},
-            processing_seconds=time.perf_counter()-start))
+        record(v,start)
         return b
     first=step()
     # Continue minute-by-minute across 09:25 and 09:28, and through the open.
@@ -51,12 +58,7 @@ def test_runtime_session():
         s=v["bundle"]["snapshot"]
         assert s["feed"]["freshness"]=="fresh",s["warnings"]
         assert all(s["timeframes"][tf]["snr"]["value"] is not None for tf in TIMEFRAMES)
-        evidence.append(dict(id=s["snapshot_id"],as_of=s["as_of_utc"],state=s["setup_state"],
-            scenarios=[s["preferred_scenario"],s["alternative_scenario"]],
-            pmh=next((x for x in s["levels"] if x["id"]=="session:pmh"),None),
-            provisional=s["provisional_candle"] is not None,
-            snr={tf:s["timeframes"][tf]["snr"]["value"] for tf in TIMEFRAMES},
-            processing_seconds=time.perf_counter()-start))
+        record(v,start)
     assert first["snapshot"]["provisional_candle"] is not None
     assert all(e["pmh"] is not None for e in evidence)
     assert {utc(e["as_of"],"test").astimezone(__import__("zoneinfo").ZoneInfo("America/New_York")).strftime("%H:%M") for e in evidence}>={"09:25","09:28","09:30","09:31"}
@@ -75,10 +77,15 @@ def test_runtime_session():
     assert runtime.publication.get()["bundle"] is None
     runtime.close(); source.close()
     assert runtime.publication.get()["status"]=="stopped"
+    # Construct the evidence and trace even without the CI artifact setting,
+    # so ordinary pytest covers the hosted serialization path as well.
+    serialized=json.dumps(evidence,indent=2,allow_nan=False)
+    traces=[json.dumps(dict(as_of=e["as_of"],state=e["state"],scenario_states=[p["state"] if p else None for p in e["scenarios"]],snr=e["snr"],seconds=round(e["processing_seconds"],3),contextual_processing_ms=e["contextual_processing_ms"]),allow_nan=False) for e in evidence]
+    assert len(traces)==len(evidence)>1
     if os.environ.get("INTEGRATION_EVIDENCE"):
-        Path(os.environ["INTEGRATION_EVIDENCE"]).write_text(json.dumps(evidence,indent=2))
-        for e in evidence:
-            print("INTEGRATION_TRACE",json.dumps(dict(as_of=e["as_of"],state=e["state"],scenario_states=[p["state"] if p else None for p in e["scenarios"]],snr=e["snr"],seconds=round(e["processing_seconds"],3))))
+        Path(os.environ["INTEGRATION_EVIDENCE"]).write_text(serialized)
+        for trace in traces:
+            print("INTEGRATION_TRACE",trace)
 
 def test_mock_connectivity_rest_authority_and_recovery():
     source=Mock()
@@ -200,7 +207,7 @@ def test_display_state_is_published_beside_the_recorded_bundle():
         source.step(); runtime.consume(source.view())
         state=runtime.publication.get()
         assert state["bundle"],(state,runtime.last_error)
-        display_keys={"warmup","warmup_snr","analysis_gate","provider_feed"}
+        display_keys={"warmup","warmup_snr","analysis_gate","provider_feed","contextual_levels","contextual_processing_ms"}
         assert set(state["display"])==display_keys
         assert not display_keys & set(state["bundle"])
         assert recorder.published[-1]==state["bundle"]
