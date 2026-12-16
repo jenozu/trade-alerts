@@ -1,0 +1,22 @@
+name: A06 bounded artifact exposure audit
+on:
+  push:
+    branches:
+      - security/a06-artifact-audit
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    if: github.ref == 'refs/heads/security/a06-artifact-audit'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Read retained repository artifacts; counts only
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python scripts/a06_artifact_audit.py
