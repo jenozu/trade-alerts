@@ -494,6 +494,9 @@ def test_runtime_uses_seed_for_snr_only_and_publishes_post_observation_candles()
     pub = runtime.publication.get()
     assert pub.get("bundle"), (pub, runtime.last_error)
     b = pub["bundle"]
+    assert pub["display"]["snr_seed_quality"]["status"] == "seeded"
+    assert not pub["display"]["snr_seed_quality"]["historical_atr_exception_enabled"]
+    assert "snr_seed_quality" not in b
     assert all(datetime.fromisoformat(c["open_utc"]) >= MOCK_START for bars in b["candles"].values() for c in bars)
     frames, previews, closures = aggregate(v["completed"], None, v["instrument"], b["snapshot"]["as_of_utc"], src.gaps)
     joined, gaps = seed_inputs(frames, closures, v["snr_seed"], v["instrument"], b["snapshot"]["as_of_utc"])

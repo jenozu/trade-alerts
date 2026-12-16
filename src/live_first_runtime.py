@@ -370,7 +370,9 @@ class Orchestrator:
                     # beside the bundle, never inside it, so the published bundle is
                     # exactly the recorded bundle (session storage protocol).
                     display=readiness(snr["completed"],snr_frames,feed,ready)
-                    display["snr_seed_quality"]=seed_quality
+                    # Preserve the exact existing display contract for unseeded/synthetic views.
+                    if seed is not None:
+                        display["snr_seed_quality"]=seed_quality
                     if seed_quality.get("historical_atr_only"):
                         for tf in TIMEFRAMES:
                             display["warmup"][tf]["completed_bars"]=len(frames[tf])
