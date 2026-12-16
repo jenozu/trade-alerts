@@ -12,7 +12,10 @@ with sync_playwright() as p:
     page.goto(URL)
     page.locator(".provenance").wait_for(timeout=240000)
     assert "engine_reconstructed" in page.locator(".provenance").inner_text()
-    assert "Backend engine output" in page.locator(".banner").inner_text()
+    # Status banners can coexist with the mode banner during recalculation.
+    mode_banner=page.locator(".banner:not(.updating):not(.warming)")
+    assert mode_banner.count()==1
+    assert "Backend engine output" in mode_banner.inner_text()
     assert any("/api/state" in r for r in requests)
     assert not any("/fixtures/" in r for r in requests)
     assert page.get_by_role("button",name="SNR 4h",exact=True).count()==1
