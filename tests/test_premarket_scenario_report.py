@@ -70,7 +70,8 @@ def sidecar(s, **over):
 def inputs(s=None, **over):
     s = s or snapshot()
     d = dict(b01=b01(s), snapshot=s, contextual_levels=sidecar(s),
-             expected_instrument=copy.deepcopy(s["instrument"]))
+             expected_instrument=copy.deepcopy(s["instrument"]),
+             publication=dict(expired=False, provisional=False))
     d.update(over)
     return d
 
@@ -118,8 +119,8 @@ def test_identity_mismatch_fails_closed(mutate, reason):
 
 # B03-01 / B03-04
 @pytest.mark.parametrize("over,reason", [
-    (dict(publication=dict(expired=True)), "publication_expired"),
-    (dict(publication=dict(provisional=True)), "publication_provisional"),
+    (dict(publication=dict(expired=True, provisional=False)), "publication_expired"),
+    (dict(publication=dict(expired=False, provisional=True)), "publication_provisional"),
     (dict(b01=None), "b01_envelope_missing"),
 ])
 def test_expired_provisional_or_missing_fails_closed(over, reason):
@@ -308,3 +309,94 @@ def test_pure_detached_and_deterministic():
 
 def test_non_mapping_input():
     assert build_scenario_report(None)["status"] == "UNAVAILABLE"
+
+
+# ---- Review regressions (CHANGES_REQUIRED on 938ddb5) ----
+
+def _sel(i="sr1", known="2026-12-10T14:00:00+00:00", lower=20000.0, upper=20001.0):
+    return dict(id=i, kind="support_resistance", label=i, timeframe="15m", zone=dict(lower=lower, upper=upper),
+                source="x", status="active", available_at_utc=known)
+
+
+# B03-12 / B03-20: selected structure known after cutoff is withheld (no lookahead)
+def test_selected_structure_after_cutoff_withheld():
+    s = snapshot()
+    sc = sidecar(s, support_resistance=[_sel(known="2026-12-10T14:29:00+00:00")], liquidity=[])
+    st = build_scenario_report(inputs(s, contextual_levels=sc))["sections"]["significant_structure"]["selected"]
+    assert st["support_resistance"]["status"] == "UNAVAILABLE"
+    assert "after cutoff" in st["support_resistance"]["reason"]
+
+
+# B03-03 / B03-12: mismatched sidecar cannot supply selected structure
+@pytest.mark.parametrize("over", [dict(session_id="other"), dict(as_of_utc="2026-12-10T14:27:00+00:00"),
+                                  dict(trading_date="2026-12-11")])
+def test_mismatched_sidecar_structure_unavailable(over):
+    s = snapshot()
+    sc = sidecar(s, support_resistance=[_sel()], liquidity=[], **over)
+    r = build_scenario_report(inputs(s, contextual_levels=sc))
+    st = r["sections"]["significant_structure"]["selected"]
+    assert st["support_resistance"]["status"] == "UNAVAILABLE" and st["liquidity"]["status"] == "UNAVAILABLE"
+    assert all(v["price"] is None for v in r["sections"]["session_levels"]["slots"].values())
+
+
+# B03-10: level validation
+@pytest.mark.parametrize("mutate", [
+    lambda lv: lv["zone"].update(lower=float("nan"), upper=float("nan")),
+    lambda lv: lv["zone"].update(lower=float("inf"), upper=float("inf")),
+    lambda lv: lv["zone"].update(lower=None, upper=None),
+    lambda lv: lv["zone"].update(lower=20100.1, upper=20100.1),   # off tick
+    lambda lv: lv["zone"].update(lower=20101.0, upper=20100.0),   # inverted
+    lambda lv: lv.update(status="confirmed_by_magic"),            # not allowlisted
+])
+def test_invalid_level_unavailable_never_final(mutate):
+    s = snapshot()
+    sc = sidecar(s)
+    mutate(sc["levels"][0])
+    slot = build_scenario_report(inputs(s, contextual_levels=sc))["sections"]["session_levels"]["slots"]["pdh"]
+    assert slot["status"] == "UNAVAILABLE" and slot["price"] is None
+
+
+def test_duplicate_level_label_fails_levels_closed():
+    s = snapshot()
+    sc = sidecar(s)
+    sc["levels"].append(level("pdh", 20200.0))
+    sec = build_scenario_report(inputs(s, contextual_levels=sc))["sections"]["session_levels"]
+    assert sec["status"] == "UNAVAILABLE" and "duplicate" in sec["reason"]
+    assert all(v["price"] is None for v in sec["slots"].values())
+
+
+def test_final_level_before_window_end_unavailable():
+    s = snapshot()
+    sc = sidecar(s)
+    sc["readiness"]["previous_day"].update(start_utc="2026-12-09T14:30:00+00:00",
+                                           end_utc="2026-12-10T21:00:00+00:00")
+    slot = build_scenario_report(inputs(s, contextual_levels=sc))["sections"]["session_levels"]["slots"]["pdh"]
+    assert slot["status"] == "UNAVAILABLE"
+
+
+# B03-20: malformed inputs fail closed with a reason, never raise
+@pytest.mark.parametrize("over,reason", [
+    (dict(publication="nope"), "publication_flags_missing_or_malformed"),
+    (dict(publication=dict(expired="no", provisional=False)), "publication_flags_missing_or_malformed"),
+    (dict(contextual_levels=["x"]), "contextual_levels_malformed"),
+    (dict(warmup_snr=["x"]), "warmup_snr_malformed"),
+    (dict(contextual_levels="x"), "contextual_levels_malformed"),
+])
+def test_malformed_inputs_fail_closed(over, reason):
+    r = build_scenario_report(inputs(**over))
+    assert r["status"] == "UNAVAILABLE" and r["reason"] == reason and r["actionable"] is False
+
+
+def test_malformed_sidecar_contents_never_raise():
+    s = snapshot()
+    sc = sidecar(s, levels=[{"label": "pdh"}], readiness="bad")
+    r = build_scenario_report(inputs(s, contextual_levels=sc))
+    assert r["status"] == "UNAVAILABLE" and r["reason"].startswith("malformed_input")
+
+
+# B03-03 / B03-20: publication flags must be explicit
+def test_missing_publication_fails_closed():
+    d = inputs()
+    del d["publication"]
+    r = build_scenario_report(d)
+    assert r["status"] == "UNAVAILABLE" and r["reason"] == "publication_flags_missing_or_malformed"

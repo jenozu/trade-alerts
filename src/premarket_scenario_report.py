@@ -17,17 +17,18 @@ Input contract (to be satisfied later by B01/B02 wiring)::
       "snapshot": canonical live snapshot (validated with validate_snapshot),
       "contextual_levels": calculate_chart_levels() sidecar output or None,
       "expected_instrument": canonical instrument the consumer expects,
-      "publication": {"expired": bool, "provisional": bool},   # optional
+      "publication": {"expired": bool, "provisional": bool},   # REQUIRED, explicit
       "warmup_snr": {tf: completed reading} or None,           # optional cross-check
     }
 """
 from __future__ import annotations
 
+import math
 from copy import deepcopy
 from typing import Any, Mapping
 
 from src.live_contracts import (
-    ContractError, TIMEFRAMES, identity, same_metadata, snr_direction, utc,
+    ContractError, TIMEFRAMES, identity, same_metadata, snr_direction, utc, zone,
     validate_snapshot, validate_snr,
 )
 
@@ -76,10 +77,13 @@ def _check_source(inputs: Mapping[str, Any]) -> tuple[dict | None, str | None]:
         return None, "b01_envelope_not_informational"
     if b01.get("status") != "completed" or not isinstance(b01.get("result"), Mapping):
         return None, "b01_request_not_completed"
-    pub = inputs.get("publication") or {}
-    if pub.get("expired"):
+    pub = inputs.get("publication")
+    if not isinstance(pub, Mapping) or type(pub.get("expired")) is not bool \
+            or type(pub.get("provisional")) is not bool:
+        return None, "publication_flags_missing_or_malformed"
+    if pub["expired"]:
         return None, "publication_expired"
-    if pub.get("provisional"):
+    if pub["provisional"]:
         return None, "publication_provisional"
     try:
         snap = validate_snapshot(inputs.get("snapshot"))
@@ -141,10 +145,12 @@ def _snr(snap: Mapping[str, Any], warmup: Mapping[str, Any] | None) -> dict[str,
             row.update(status="available", value=reading["value"], direction=snr_direction(reading["value"]),
                        change=reading["change"], slope=reading["slope"], candle_utc=reading["candle_utc"],
                        known_at_utc=reading["available_at_utc"], availability="available")
+        if warmup is not None and not isinstance(warmup, Mapping):
+            raise ContractError("warmup_snr malformed")
         if warmup and warmup.get(tf) is not None:
             try:
                 other = validate_snr(warmup[tf], cutoff)
-            except ContractError:
+            except Exception:  # malformed independent reading: withhold the row
                 other = None
             same = other is not None and all(other[k] == reading[k] for k in
                                              ("availability", "value", "candle_utc", "completed"))
@@ -157,51 +163,113 @@ def _snr(snap: Mapping[str, Any], warmup: Mapping[str, Any] | None) -> dict[str,
             "provisional_note": "provisional previews are excluded from this completed report"}
 
 
+LEVEL_STATUSES = {"final", "developing"}  # allowlist; anything else is shown unavailable
+
+
+def _sidecar_mismatch(snap: Mapping[str, Any], sidecar: Mapping[str, Any]) -> str | None:
+    if not isinstance(sidecar, Mapping):
+        return "contextual sidecar malformed"
+    if (sidecar.get("session_id") != snap["session_id"]
+            or not isinstance(sidecar.get("instrument"), Mapping)
+            or not same_metadata(sidecar["instrument"], snap["instrument"])
+            or sidecar.get("as_of_utc") is None
+            or utc(sidecar["as_of_utc"], "sidecar") != utc(snap["as_of_utc"], "snapshot")):
+        return "contextual sidecar identity/cutoff mismatch"
+    if sidecar.get("trading_date") != snap["session_et"]["trading_date"]:
+        return "contextual sidecar trading date mismatch"
+    return None
+
+
+def _valid_zone(item: Mapping[str, Any], instrument: Mapping[str, Any]) -> bool:
+    """Finite, tick-aligned (live_contracts.zone), lower <= upper."""
+    z = item.get("zone") if isinstance(item, Mapping) else None
+    if not isinstance(z, Mapping):
+        return False
+    for k in ("lower", "upper"):
+        v = z.get(k)
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+            return False
+    try:
+        zone(z, instrument, "report.zone")
+    except ContractError:
+        return False
+    return True
+
+
 def _levels(snap: Mapping[str, Any], sidecar: Mapping[str, Any] | None) -> dict[str, Any]:
     def all_unavailable(reason):
-        return {"slots": {k: {"label": k, "status": UNAVAILABLE, "price": None, "reason": reason}
+        return {"status": UNAVAILABLE, "reason": reason,
+                "slots": {k: {"label": k, "status": UNAVAILABLE, "price": None, "reason": reason}
                           for k, _ in LEVEL_SLOTS}, "fresh": None, "previous_rth_date": None}
     if sidecar is None:
         return all_unavailable("contextual sidecar not supplied")
-    if (sidecar.get("session_id") != snap["session_id"]
-            or not same_metadata(sidecar.get("instrument") or {}, snap["instrument"])
-            or sidecar.get("as_of_utc") is None
-            or utc(sidecar["as_of_utc"], "sidecar") != utc(snap["as_of_utc"], "snapshot")):
-        return all_unavailable("contextual sidecar identity/cutoff mismatch")
+    bad = _sidecar_mismatch(snap, sidecar)
+    if bad:
+        return all_unavailable(bad)
     cutoff = utc(snap["as_of_utc"], "snapshot")
-    by_id = {}
-    for item in sidecar.get("levels") or []:
+    levels = sidecar.get("levels")
+    if not isinstance(levels, list):
+        return all_unavailable("contextual levels malformed")
+    by_id: dict[str, Any] = {}
+    for item in levels:
+        if not isinstance(item, Mapping) or not isinstance(item.get("label"), str):
+            return all_unavailable("contextual level malformed")
+        if item["label"] in by_id:
+            return all_unavailable("duplicate contextual level label")
         if utc(item["available_at_utc"], "level") > cutoff:
             return all_unavailable("contextual level known after cutoff")
         by_id[item["label"]] = item
+    readiness = sidecar.get("readiness") if isinstance(sidecar.get("readiness"), Mapping) else {}
     slots = {}
     for label, pair in LEVEL_SLOTS:
-        ready = (sidecar.get("readiness") or {}).get(pair) or {}
+        ready = readiness.get(pair) if isinstance(readiness.get(pair), Mapping) else {}
         item = by_id.get(label)
+        reason = None
         if item is None:
+            reason = ready.get("reason") or "not published"
+        elif item.get("status") not in LEVEL_STATUSES:
+            reason = "unrecognized level status"
+        elif not _valid_zone(item, snap["instrument"]):
+            reason = "invalid level price (non-finite, off-tick, missing or inverted)"
+        elif ready.get("start_utc") and utc(ready["start_utc"], "window") > cutoff:
+            reason = "level window starts after cutoff"
+        elif item["status"] == "final" and ready.get("end_utc") and utc(ready["end_utc"], "window") > cutoff:
+            reason = "final level before its window ended"
+        if reason is not None:
             slots[label] = {"label": label, "status": UNAVAILABLE, "price": None,
-                            "reason": ready.get("reason") or "not published", "readiness": deepcopy(ready)}
+                            "reason": reason, "readiness": deepcopy(dict(ready))}
         else:
             slots[label] = {"label": label, "id": item["id"], "status": item["status"],
                             "price": item["zone"]["lower"], "known_at_utc": item["available_at_utc"],
-                            "source": item["source"], "readiness": deepcopy(ready)}
-    return {"slots": slots, "fresh": sidecar.get("fresh"),
+                            "source": item["source"], "readiness": deepcopy(dict(ready))}
+    return {"status": "available", "slots": slots, "fresh": sidecar.get("fresh"),
             "previous_rth_date": sidecar.get("previous_rth_date"),
             "trading_date": sidecar.get("trading_date")}
 
 
 def _structure_levels(snap: Mapping[str, Any], sidecar: Mapping[str, Any] | None) -> dict[str, Any]:
+    cutoff = utc(snap["as_of_utc"], "snapshot")
+
     def entry(item):
         return {"id": item["id"], "kind": item["kind"], "label": item["label"], "timeframe": item["timeframe"],
                 "zone": deepcopy(item["zone"]), "source": item["source"], "status": item["status"],
                 "known_at_utc": item["available_at_utc"]}
     selected: dict[str, Any] = {}
-    reasons = dict((sidecar or {}).get("structural_unavailable") or {})
+    mismatch = None if sidecar is None else _sidecar_mismatch(snap, sidecar)
+    reasons = {} if sidecar is None or mismatch else dict(sidecar.get("structural_unavailable") or {})
     for key in ("support_resistance", "liquidity"):
-        items = None if sidecar is None else sidecar.get(key)
-        if items is None:
+        items = None if sidecar is None or mismatch else sidecar.get(key)
+        if mismatch:
+            selected[key] = _withheld(mismatch, UNAVAILABLE)
+        elif items is None:
             selected[key] = _withheld(reasons.get(key) or reasons.get("structural") or "no authorized selection",
                                       UNAVAILABLE)
+        elif not isinstance(items, list) or not all(isinstance(i, Mapping) for i in items):
+            selected[key] = _withheld("selected structure malformed", UNAVAILABLE)
+        elif any(utc(i["available_at_utc"], "structure") > cutoff for i in items):
+            selected[key] = _withheld("selected structure known after cutoff", UNAVAILABLE)
+        elif not all(_valid_zone(i, snap["instrument"]) for i in items):
+            selected[key] = _withheld("selected structure has invalid zone", UNAVAILABLE)
         else:
             selected[key] = {"status": "selected", "items": [entry(i) for i in items]}  # [] = evaluated, none
     unranked = [dict(entry(i), note="unranked existing observation; not significant, not a target")
@@ -255,17 +323,29 @@ def _scenarios(snap: Mapping[str, Any], stale: bool) -> list[dict[str, Any]]:
 
 def build_scenario_report(inputs: Mapping[str, Any]) -> dict[str, Any]:
     """Return a detached informational report; never raises on bad inputs (fails closed)."""
-    request_id = (inputs.get("b01") or {}).get("request_id") if isinstance(inputs, Mapping) else None
     if not isinstance(inputs, Mapping):
         return _fail_closed("inputs_missing")
+    b01 = inputs.get("b01")
+    request_id = b01.get("request_id") if isinstance(b01, Mapping) else None
+    try:
+        return _build(inputs, request_id)
+    except Exception as exc:  # boundary: any malformed input fails closed, never raises
+        return _fail_closed(f"malformed_input: {type(exc).__name__}", request_id)
+
+
+def _build(inputs: Mapping[str, Any], request_id: Any) -> dict[str, Any]:
     snap, reason = _check_source(inputs)
     if snap is None:
         return _fail_closed(reason, request_id)
-    try:
-        stale = snap["feed"]["freshness"] != "fresh"
-        warnings = ["feed_not_fresh_at_cutoff"] if stale else []
-        sidecar = inputs.get("contextual_levels")
-        report = {
+    sidecar = inputs.get("contextual_levels")
+    if sidecar is not None and not isinstance(sidecar, Mapping):
+        return _fail_closed("contextual_levels_malformed", request_id)
+    warmup = inputs.get("warmup_snr")
+    if warmup is not None and not isinstance(warmup, Mapping):
+        return _fail_closed("warmup_snr_malformed", request_id)
+    stale = snap["feed"]["freshness"] != "fresh"
+    warnings = ["feed_not_fresh_at_cutoff"] if stale else []
+    report = {
             "report_version": REPORT_VERSION, "label": HEADER_LABEL,
             "informational": True, "actionable": False,
             "request_id": request_id, "status": "completed_as_of",
@@ -281,7 +361,7 @@ def build_scenario_report(inputs: Mapping[str, Any]) -> dict[str, Any]:
             },
             "sections": {
                 "higher_timeframe_context": _structure(snap),
-                "signed_snr": _snr(snap, inputs.get("warmup_snr")),
+                "signed_snr": _snr(snap, warmup),
                 "momentum": {"ltf_momentum": snap["ltf_momentum"], "legacy_alignment": snap["alignment"],
                              "note": "legacy HTF-aggregate vs 1m alignment; not group SNR alignment, "
                                      "not a direction or veto"},
@@ -291,7 +371,5 @@ def build_scenario_report(inputs: Mapping[str, Any]) -> dict[str, Any]:
                 "ranking": _withheld("scenario ranking unresolved (C01 D11); no preference implied"),
                 "entry_stop_targets": _withheld("suppressed in MVP1 report (C01 D15–D17/D28)"),
             },
-        }
-    except (ContractError, KeyError, TypeError, ValueError) as exc:
-        return _fail_closed(f"malformed_section: {exc}", request_id)
+    }
     return deepcopy(report)
