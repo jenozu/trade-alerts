@@ -254,6 +254,12 @@ class Publication:
                     and monotonic()-self.at < self.lease):
                 self.value=dict(self.value,status="updating"); return
             self.value={"mode":mode,"status":"calculating","bundle":None}; self.at=monotonic()
+    def current_snapshot_id(self):
+        """Id of the stored envelope's snapshot regardless of lease (B02 writer
+        check only; readers always use get(), which enforces the lease)."""
+        with self.lock:
+            bundle=(self.value or {}).get("bundle")
+            return bundle["snapshot"]["snapshot_id"] if bundle else None
     def get(self):
         with self.lock:
             if self.value is None: return {"status":"starting","bundle":None}
@@ -330,16 +336,26 @@ class Orchestrator:
     def _run_strategy(self, job):
         engine,at,inst=job["engine"],job["at"],job["inst"]
         try:
-            s,commit=engine.prepare(job["part"],as_of_utc=at.isoformat(),connection="connected",
-                provisional=job["preview"],signed_snr=job["snr"]["completed"],snr_instrument=inst,
-                analysis_at_utc=max(at,datetime.now(UTC)).isoformat(),
-                publication_clock=lambda:max(at,datetime.now(UTC)).isoformat(),
-                revises=job["revises"])
+            try:
+                s,commit=engine.prepare(job["part"],as_of_utc=at.isoformat(),connection="connected",
+                    provisional=job["preview"],signed_snr=job["snr"]["completed"],snr_instrument=inst,
+                    analysis_at_utc=max(at,datetime.now(UTC)).isoformat(),
+                    publication_clock=lambda:max(at,datetime.now(UTC)).isoformat(),
+                    revises=job["revises"])
+            except ContractError:
+                # A newer snapshot was committed after this job was queued (its
+                # revision target or cutoff is no longer the latest): superseded,
+                # not an input failure. Anything else is a genuine rejection.
+                last=engine.last_snapshot()
+                if engine is not self.engine or last is None or last["snapshot_id"]!=job["expect_current"]:
+                    self.stats["strategy_superseded"]+=1; return
+                raise
             s=validate_snapshot(s,expected_namespace=source_namespace(inst),
                 expected_analysis_origin=engine.analysis_origin)
             with self.writer:
-                current=self.publication.get().get("bundle")
-                current_id=current["snapshot"]["snapshot_id"] if current else None
+                # Lease expiry of the visible context-first envelope does not cancel
+                # its strategy computation; a block, newer snapshot or epoch does.
+                current_id=self.publication.current_snapshot_id()
                 # The envelope this result was computed against must still be the
                 # one published: never overwrite a block, a newer snapshot or a
                 # different epoch.

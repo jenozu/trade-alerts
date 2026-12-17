@@ -180,3 +180,38 @@ def test_repeated_refresh_requests_cannot_starve_the_full_analysis():
     assert pub.get()["display"]["analysis_stage"] == "full" and pub.get()["status"] == "ready"
     validate_snapshot_sequence(list(o.engine.history))
     o.close_worker()
+
+
+def captured_runtime(lease_seconds=3600):
+    """Background-mode orchestrator whose jobs are captured, then run synchronously."""
+    src = Synthetic(); src.step()
+    pub = Publication(lease_seconds=lease_seconds)
+    o = Orchestrator("synthetic", approved_gaps=src.gaps, publication=pub, background_strategy=True)
+    jobs = []
+    o._submit = jobs.append
+    return src, pub, o, jobs
+
+
+def test_job_queued_before_a_newer_context_first_commit_is_superseded_not_a_failure():
+    src, pub, o, jobs = captured_runtime()
+    o.consume(src.view())
+    step_until(src, lambda before, after: after > before)
+    o.consume(src.view())                                   # newer context-first committed
+    newest = pub.get()["bundle"]["snapshot"]["snapshot_id"]
+    o._run_strategy(jobs[0])                                # stale revision target
+    assert o.stats["strategy_superseded"] == 1 and o.stats["strategy_failed"] == 0
+    assert not o.was_blocked and pub.get()["status"] == CONTEXT_FIRST_STATUS
+    assert pub.get()["bundle"]["snapshot"]["snapshot_id"] == newest
+    o._run_strategy(jobs[1])                                # current target still publishes
+    assert pub.get()["bundle"]["snapshot"]["supersedes_id"] == newest
+
+
+def test_visible_lease_expiry_does_not_cancel_the_strategy_or_renew_the_old_envelope():
+    src, pub, o, jobs = captured_runtime(lease_seconds=0.2)
+    o.consume(src.view())
+    partial_id = pub.current_snapshot_id()
+    time.sleep(0.3)
+    assert pub.get()["status"] == "publication_expired"     # old envelope expired, not renewed
+    o._run_strategy(jobs[0])
+    v = pub.get()
+    assert v["status"] == "ready" and v["bundle"]["snapshot"]["supersedes_id"] == partial_id
