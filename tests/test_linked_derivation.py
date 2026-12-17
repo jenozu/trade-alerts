@@ -29,7 +29,7 @@ def snapshot_producer_commit(tmp_path):
         return subprocess.check_output(['git', '-c', 'core.autocrlf=false', *args],
                                        cwd=ROOT, env=env, text=True).strip()
     git('read-tree', 'HEAD')
-    git('add', 'src', 'scripts')
+    git('add', 'src', 'scripts', '*.py')
     return git('commit-tree', git('write-tree'), '-p', git('rev-parse', 'HEAD'),
                '-m', 'test producer snapshot')
 
