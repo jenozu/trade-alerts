@@ -67,7 +67,7 @@ def test_completes_only_from_causal_same_stream_snapshot():
     svc.tick(fresh)
     out = svc.get(r["request_id"], fresh)
     assert out["status"] == "completed" and out["latency_ms"] == 2000
-    assert out["current"] and out["actionable"] and not out["historical"]
+    assert out["actionable"] is False and not out["historical"] and "current" not in out
     assert out["result"]["analysis_cutoff_utc"] == "2026-12-10T14:28:00+00:00"
     assert out["result"]["contract"]["contract_name"] == "MNQZ26" and out["result"]["sequence"] == 4
 
@@ -136,39 +136,32 @@ def test_superseded_report_is_historical_and_never_actionable():
     p2 = pub(snap(3, T0 + timedelta(seconds=2)))
     svc.tick(p2)
     old = svc.get(first["request_id"], p2)
-    assert old["historical"] and not old["current"] and not old["actionable"]
-    assert old["not_current_reason"] == "superseded"
+    assert old["historical"] and old["actionable"] is False
     assert svc.summary(p2)["latest"]["request_id"] == second["request_id"]
 
 
-def test_current_and_actionable_lost_on_expiry_disconnect_session_and_rollover():
+def test_reports_never_actionable_and_never_revived():
+    """A report is a fixed as-of record: later publications (same stream, expired,
+    disconnected, new session, rollover, ready again) never change it."""
     clock, svc = setup()
     r, _ = svc.request(EXPIRED)
     svc.tick(pub(snap(2, T0 + timedelta(seconds=1))))
     rid = r["request_id"]
+    completed = svc.get(rid, EXPIRED)
     later = lambda **kw: pub(snap(5, T0 + timedelta(seconds=9), **kw))
-    assert svc.get(rid, later())["actionable"]
-    cases = {
-        "publication_unavailable:publication_expired": EXPIRED,
-        "feed_not_fresh": later(feed=dict(connection="disconnected", freshness="stale")),
-        "session_changed": later(session="synthetic:next"),
-        "contract_changed": later(contract="SYNTH:MNQ:2027-03"),
-    }
-    for reason, value in cases.items():
-        out = svc.get(rid, value)
-        assert (out["current"], out["actionable"], out["not_current_reason"]) == (False, False, reason)
-    warming = pub(snap(5, T0 + timedelta(seconds=9)), status="warming_up_or_degraded", gate="warming_up")
-    out = svc.get(rid, warming)
-    assert out["current"] and not out["actionable"]
-    assert svc.get(rid, later())["actionable"]          # recomputed, never stored
+    for value in (later(), EXPIRED, later(feed=dict(connection="disconnected", freshness="stale")),
+                  later(session="synthetic:next"), later(contract="SYNTH:MNQ:2027-03"), later()):
+        svc.tick(value)
+        assert svc.get(rid, value) == completed
+        assert completed["actionable"] is False
 
 
-def test_not_ready_at_completion_is_never_actionable():
+def test_readiness_at_completion_is_recorded_but_not_actionable():
     clock, svc = setup()
     r, _ = svc.request(EXPIRED)
     svc.tick(pub(snap(2, T0 + timedelta(seconds=1)), status="warming_up_or_degraded", gate="warming_up"))
     out = svc.get(r["request_id"], pub(snap(3, T0 + timedelta(seconds=2))))
-    assert out["status"] == "completed" and out["current"] and not out["actionable"]
+    assert out["status"] == "completed" and out["actionable"] is False
     assert out["result"]["readiness"] == {"state": "warming_up", "not_ready": ["4h"]}
 
 
@@ -196,6 +189,6 @@ def test_app_endpoints_synthetic():
             time.sleep(0.05)
         assert body["status"] == "completed", (body["failure"], body["last_rejection"])
         assert body["result"]["contract"]["symbol"] == "MNQ"
-        assert body["result"]["analysis_at_utc"] >= body["requested_utc"]
+        assert body["result"]["analysis_at_utc"] >= body["requested_utc"] and body["actionable"] is False
         assert c.get("/api/premarket").json()["latest"]["request_id"] == rid
         assert c.get("/api/premarket/refresh/nope").status_code == 404

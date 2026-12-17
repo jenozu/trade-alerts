@@ -18,11 +18,12 @@ no publication lease is renewed):
   and instrument identity, higher sequence, non-decreasing cutoff);
 * the snapshot feed is connected and fresh.
 
-``current`` and ``actionable`` are never stored. They are evaluated on every
-read against the publication visible *now*: a report is current only while
-the same session and contract identity is still being published, and it is
-actionable only if it is current, its own readiness was ready and the runtime
-is ready now. Superseded (historical) reports are never actionable.
+Reports are informational, timestamped as-of results and are always
+non-actionable (``actionable`` is constant ``False``). They never carry a
+"current" market status: current status belongs only to the independent
+canonical publication (``/api/state``). A report never changes after
+completion except to become ``historical`` once a newer report completes, so
+an expired report can never be revived.
 """
 from __future__ import annotations
 
@@ -146,7 +147,7 @@ class PremarketRefresh:
                               contract_name=instrument["contract_name"], rollover_id=instrument["rollover_id"]),
                 contract_identity=list(identity(instrument)),
                 readiness=dict(state=gate.get("state", "unknown"), not_ready=list(gate.get("not_ready", []))),
-                ready_at_completion=gate.get("state") == "ready" and value.get("status") == "ready",
+                
             ),
         )
         self._latest_id = record["request_id"]
@@ -159,42 +160,11 @@ class PremarketRefresh:
                               failure="timeout:" + (record["last_rejection"] or "no_publication"))
 
     # -- reads --------------------------------------------------------------
-    def _currency(self, record, value) -> tuple[bool, str | None]:
-        if record["request_id"] != self._latest_id:
-            return False, "superseded"
-        bundle = _bundle(value)
-        if not bundle:
-            return False, "publication_unavailable:" + str((value or {}).get("status", "unknown"))
-        if not self._is_current(value):
-            return False, "publication_expired"
-        snapshot = bundle["snapshot"]
-        result = record["result"]
-        try:
-            same_identity = list(identity(snapshot["instrument"])) == result["contract_identity"]
-        except (KeyError, TypeError):
-            same_identity = False
-        if not same_identity:
-            return False, "contract_changed"
-        if snapshot.get("session_id") != result["session_id"] or \
-                (snapshot.get("session_et") or {}).get("trading_date") != result["trading_date"]:
-            return False, "session_changed"
-        feed = snapshot.get("feed") or {}
-        if feed.get("connection") != "connected" or feed.get("freshness") != "fresh":
-            return False, "feed_not_fresh"
-        return True, None
-
-    def _view(self, record, value) -> dict[str, Any]:
+    def _view(self, record, value=None) -> dict[str, Any]:
         out = dict(record)
         out["result"] = dict(record["result"]) if record["result"] else None
-        if record["status"] == "completed":
-            current, reason = self._currency(record, value)
-            out["historical"] = record["request_id"] != self._latest_id
-            out["current"] = current
-            out["not_current_reason"] = reason
-            out["actionable"] = bool(current and record["result"]["ready_at_completion"]
-                                     and (value or {}).get("status") == "ready")
-        else:
-            out.update(historical=False, current=False, not_current_reason=None, actionable=False)
+        out["historical"] = record["status"] == "completed" and record["request_id"] != self._latest_id
+        out["actionable"] = False  # informational as-of report; never actionable
         return out
 
     def get(self, request_id: str, publication_value: Mapping[str, Any] | None) -> dict[str, Any] | None:
