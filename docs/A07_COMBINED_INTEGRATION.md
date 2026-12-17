@@ -84,6 +84,14 @@ fails one test.
 - **Unchanged PR42 protections.** Logging and error redaction, archive screening,
   `.gitignore` exclusions and the security tests are unchanged from PR42.
 
+- **Stale CI overlay.** In `verify-trading-coach.yml`, the overlay from the
+  pinned commit `6b31366` (already an ancestor of this branch) no longer
+  copies `tests/test_market_replay.py`. Accepted PR39 (`dfacd68`) aligned that
+  test's 4h fixture to the CME session; its assertions are unchanged. The pinned
+  copy reintroduced a UTC-aligned 4h bar, which the A05 contract correctly
+  rejects. Hosted CI at `e26dcfb` failed on exactly this. The other overlaid
+  files are byte-identical to the tree.
+
 ## P04 / B06 compatibility findings (assessment only)
 
 On the combined checkpoint:
