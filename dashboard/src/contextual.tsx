@@ -58,7 +58,7 @@ export function readContextBundle(b:ContextBundle,mode='fixture'):ContextBundle{
 }
 
 export function contextFresh(c:ContextPublication,b:ContextBundle,status:string,integrated:boolean){
- return c.fresh&&(!integrated||(['ready','warming_up_or_degraded'].includes(status)&&b.analysis_gate?.state!=='feed_unhealthy'))&&
+ return c.fresh&&(!integrated||(['ready','warming_up_or_degraded','context_ready_analysis_pending'].includes(status)&&b.analysis_gate?.state!=='feed_unhealthy'))&&
   (!b.provider_feed||(b.provider_feed.connection==='connected'&&b.provider_feed.freshness==='fresh'));
 }
 export function contextOverlays(c:ContextPublication,fresh:boolean){
