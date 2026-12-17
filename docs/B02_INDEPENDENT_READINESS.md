@@ -155,7 +155,50 @@ the runtime aggregation and validators.
 
 ## 5. Results (after)
 
-See the PR description for the before/after benchmark tables (synthetic, Windows).
+Synthetic source, Windows, ~5,065 bars, server-side latencies (authoritative; the
+hidden browser pane throttles timers to ~1/min, so client timings there are not used).
+
+| Metric | Before (B01 `43d30e93`) | After (B02) |
+|---|---|---|
+| Cold first bundle | 17.1 s | context-first ~3.7 s, then full rev1 |
+| Independent SNR/context publication (p50 / p95) | only with full analysis, 16.1–18.3 s cycle | 1.67 s / 2.50 s (max 2.86 s, 33 samples) |
+| Full strategy publication from cycle start (p50 / p95) | 16.1–18.3 s (inline) | 17.7–24.2 s / 22.7–31.7 s (background, under refresh load) |
+| Manual refresh, back-to-back (p50 / p95) | 20.6 s / 21.2 s | — |
+| Manual refresh, random arrival (p50 / p95), all | 13.2 s / 20.1 s | 3.0 s / 25.0 s |
+| — partial_independent_context | n/a | 2.2 s / 3.4 s (16 of 30) |
+| — full_analysis | 13.2 s / 20.1 s | 11.7 s / 25.5 s (14 of 30) |
+| Refresh outcomes (final run) | 24/24 completed, 0 timeouts | 30/30 completed, 0 timeouts, 0 failures |
+| Runtime outcome counts (final run) | — | 18 context-first, 16 strategy published, 12 superseded, 0 withheld-expired, 0 failed, 1 epoch |
+| Validation (series) | 0.6–1.1 s, ~40k `validate_candle` calls | memoised on exact canonical bytes; context-first p50 3.44 s → 1.88 s (isolated) |
+
+Full strategy latency is unchanged or slightly higher: the legacy strategy
+(~10–12 s `legacy_features`) is untouched and now shares the GIL with
+context-first cycles. B02 removes it from the critical path; it does not make it
+faster (see section 6).
+
+### Faults found by the after-benchmarks (fixed, with regression tests)
+1. **Refresh starvation of the full strategy** — every pending refresh
+   superseded the running worker. A refresh may now pre-empt a strategy run
+   at most once; new completed bars still pre-empt.
+2. **Superseded job blocked the runtime** — a job dequeued just before a newer
+   context-first commit failed `prepare()` and forced a new epoch. It is now
+   counted as superseded and discarded.
+3. **Lease expiry cancelled valid strategy results** — the worker compared
+   against the lease-gated read. The writer now compares stored snapshot ids;
+   readers still enforce the lease and nothing is renewed.
+4. **Refresh continuity rejected a revision baseline** — requests timed out as
+   `session_or_contract_changed` when the baseline was itself a full revision.
+5. **Dashboard showed fresh context as stale** under
+   `context_ready_analysis_pending`; fixed without enabling setups/overlays.
+
+### Verification
+- Full suite on the B02 worktree: 1315 passed, 4 failed, 1 skipped (1320 = 1283 + 37
+  B02 tests at that point). The 4 failures (`test_isolated_cache_replay` ×3,
+  `test_linked_derivation` ×1, "Original producer blob mismatch") fail identically on
+  the untouched B01 worktree: pre-existing Windows line-ending blob issues.
+- After the fixes above: focused regressions 122 passed + B02 context-first 10 passed.
+- Browser: `check_contextual_runtime_browser.py` and `check_live_integration_browser.py`
+  pass; PARTIAL banner, partial refresh report and fresh context-only SNR verified.
 
 ## 6. Remaining bottlenecks and limitations
 
