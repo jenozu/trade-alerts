@@ -61,7 +61,12 @@ def envelope(s, *, partial=False, historical=False, bad=None):
 def cases():
     s=snapshot()
     for tf,v in zip(("1m","5m","15m","30m","1h","4h"),(-2.0,1.2500001,-1.25,0.0,2.0,-1.2500001)):
-        s["timeframes"][tf]["snr"]=snr(tf,v)
+        # Completed candles must have closed by known-at; longer frames need earlier candles.
+        times={"15m":("2026-12-10T14:00:00+00:00","2026-12-10T14:15:00+00:00"),
+               "30m":("2026-12-10T13:30:00+00:00","2026-12-10T14:00:00+00:00"),
+               "1h":("2026-12-10T13:00:00+00:00","2026-12-10T14:00:00+00:00"),
+               "4h":("2026-12-10T07:00:00+00:00","2026-12-10T11:00:00+00:00")}.get(tf,())
+        s["timeframes"][tf]["snr"]=snr(tf,v,*times)
     s["timeframes"]["4h"]["structure"]=ev("s4h","bos","bullish structure")
     s["timeframes"]["1h"]["structure"]=ev("s1h","bos","bullish structure")
     s["timeframes"]["15m"]["structure"]=ev("s15","choch","bearish CHoCH")
