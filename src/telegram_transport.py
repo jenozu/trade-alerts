@@ -47,6 +47,6 @@ def send_telegram_alert(
             return response
         except (TimeoutError, error.URLError, error.HTTPError) as exc:
             if attempt + 1 == attempts:
-                raise TelegramTransportError("Telegram delivery failed after retries.") from exc
+                raise TelegramTransportError("Telegram delivery failed after retries.") from None
             sleep_func(float(2**attempt))
     raise TelegramTransportError("Telegram delivery failed.")

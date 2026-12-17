@@ -8,6 +8,8 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from zoneinfo import ZoneInfo
@@ -19,6 +21,135 @@ SETUP_STATES = ("WAIT", "WATCH", "READY", "ENTRY VALID", "INVALIDATED", "NO ANAL
 DIRECTIONS = ("bullish", "bearish", "neutral")
 SOURCES = ("synthetic", "projectx_live", "projectx_history", "recorded", "reconstructed")
 SNR_VERSION = "signed-close14-wilder-atr14-v1"
+
+# CME Globex equity-index session: opens 18:00 America/New_York, closes 17:00 the
+# next day, with the 17:00-18:00 maintenance halt between sessions. Higher
+# timeframes divide this session, not the UTC day. For 1m..1h the session buckets
+# coincide with UTC buckets (the open is on a whole hour in both EST and EDT); 4h
+# buckets open at 18:00, 22:00, 02:00, 06:00, 10:00 and 14:00 ET, and the final
+# 14:00-17:00 ET bucket is shortened to three hours by the session close. Wall
+# clock arithmetic in America/New_York keeps the boundaries correct across DST.
+SESSION_TZ = ZoneInfo("America/New_York")
+SESSION_OPEN_HOUR = 18
+SESSION_MINUTES = 23 * 60
+SESSION_ALIGNED = frozenset({"4h"})
+
+
+def _session_open(local):
+    day = local.date() if local.hour >= SESSION_OPEN_HOUR else local.date() - timedelta(days=1)
+    return datetime(day.year, day.month, day.day, SESSION_OPEN_HOUR)
+
+
+def _wall_to_utc(naive):
+    return naive.replace(tzinfo=SESSION_TZ).astimezone(timezone.utc)
+
+
+def session_bucket(timeframe, t):
+    """(open, close) UTC of the session bucket of `timeframe` containing instant t,
+    or None when t falls in the 17:00-18:00 ET halt (no bucket)."""
+    require(timeframe in TIMEFRAMES, "timeframe", "unsupported timeframe")
+    n = TIMEFRAMES[timeframe]
+    if timeframe not in SESSION_ALIGNED:
+        start = datetime.fromtimestamp(int(t.timestamp()) // (n*60) * n*60, timezone.utc)
+        return start, start + timedelta(minutes=n)
+    local = t.astimezone(SESSION_TZ).replace(tzinfo=None)
+    opened = _session_open(local)
+    offset = (local - opened).total_seconds() / 60
+    if offset >= SESSION_MINUTES:
+        return None
+    k = int(offset // n)
+    return (_wall_to_utc(opened + timedelta(minutes=n*k)),
+            _wall_to_utc(opened + timedelta(minutes=min(n*(k+1), SESSION_MINUTES))))
+
+
+def candle_close(timeframe, open_utc):
+    """Close of the candle opening at open_utc. 4h candles must open on a CME
+    session boundary; the last one of each session closes at 17:00 ET."""
+    if timeframe not in SESSION_ALIGNED:
+        return open_utc + timedelta(minutes=TIMEFRAMES[timeframe])
+    bounds = session_bucket(timeframe, open_utc)
+    require(bounds is not None and bounds[0] == open_utc, "candle", "not CME session aligned")
+    return bounds[1]
+
+
+# Records written before session alignment used full UTC 4h buckets (opens at
+# 00/04/08/12/16/20 UTC). Those opens never coincide with a session 4h open
+# (22:00 or 23:00 UTC + 4k hours), so a record's convention is unambiguous. They
+# are accepted only inside legacy_utc_4h_records(), which audits of stored ledgers
+# use; live aggregation, publication and recording stay session aligned.
+_LEGACY_UTC_4H = ContextVar("legacy_utc_4h_records", default=False)
+
+
+@contextmanager
+def legacy_utc_4h_records():
+    """Read-only scope accepting legacy UTC-aligned full 4h candle/SNR records."""
+    token = _LEGACY_UTC_4H.set(True)
+    try:
+        yield
+    finally:
+        _LEGACY_UTC_4H.reset(token)
+
+
+def recorded_close(timeframe, open_utc):
+    """Close of a candle record: session aligned, or inside legacy_utc_4h_records()
+    a legacy full UTC 4h bucket."""
+    n = TIMEFRAMES[timeframe]
+    if (timeframe in SESSION_ALIGNED and _LEGACY_UTC_4H.get()
+            and int(open_utc.timestamp()) % (n * 60) == 0 and open_utc.microsecond == 0):
+        return open_utc + timedelta(minutes=n)
+    return candle_close(timeframe, open_utc)
+
+
+TRADING_SESSION_OPEN_WEEKDAYS = frozenset({6, 0, 1, 2, 3})  # sessions open Sun-Thu 18:00 ET
+
+
+def is_scheduled_trading_minute(t):
+    """True when instant t lies in a regularly scheduled CME equity session: not in
+    the 17:00-18:00 ET halt and not in the Friday 17:00 to Sunday 18:00 ET weekend.
+    Holiday closures are not known here; they must come from reviewed closures."""
+    local = t.astimezone(SESSION_TZ).replace(tzinfo=None)
+    opened = _session_open(local)
+    return ((local - opened).total_seconds() < SESSION_MINUTES * 60
+            and opened.weekday() in TRADING_SESSION_OPEN_WEEKDAYS)
+
+
+def is_session_open(t):
+    local = t.astimezone(SESSION_TZ)
+    return (local.weekday() in TRADING_SESSION_OPEN_WEEKDAYS
+            and (local.hour, local.minute, local.second, local.microsecond)
+            == (SESSION_OPEN_HOUR, 0, 0, 0))
+
+
+def session_open_at_or_after(t):
+    """First CME session open (18:00 ET) at or after instant t."""
+    local = t.astimezone(SESSION_TZ).replace(tzinfo=None)
+    candidate = _wall_to_utc(_session_open(local))
+    day = _session_open(local)
+    while candidate < t or not is_session_open(candidate):
+        day += timedelta(days=1)
+        candidate = _wall_to_utc(day)
+    return candidate
+
+
+def session_open_days_before(t, days):
+    """First regular session open at or after the calendar-day lookback bound."""
+    require(is_session_open(t), "session", "session open required")
+    local = t.astimezone(SESSION_TZ).replace(tzinfo=None)
+    return session_open_at_or_after(_wall_to_utc(local - timedelta(days=days)))
+
+
+def session_buckets_between(timeframe, start, end):
+    """Every session bucket of `timeframe` intersecting [start, end)."""
+    out, t = [], start
+    while t < end:
+        bounds = session_bucket(timeframe, t)
+        if bounds is None:  # inside the halt: jump to the next session open
+            local = t.astimezone(SESSION_TZ).replace(tzinfo=None)
+            t = _wall_to_utc(_session_open(local) + timedelta(days=1))
+            continue
+        out.append(bounds)
+        t = bounds[1]
+    return out
 
 
 class ContractError(ValueError):
@@ -155,7 +286,7 @@ def validate_candle(value, instrument=None, as_of=None):
     enum(value["timeframe"], TIMEFRAMES, p)
     start, end, available, received = [utc(value[k], p+"."+k) for k in
         ("open_utc", "close_utc", "available_at_utc", "received_at_utc")]
-    require(end-start == timedelta(minutes=TIMEFRAMES[value["timeframe"]]), p, "wrong duration")
+    require(end == recorded_close(value["timeframe"], start), p, "wrong duration")
     require(start <= available <= received, p, "invalid visibility times")
     require(type(value["completed"]) is bool, p, "completed boolean")
     require((end <= available) if value["completed"] else (available < end), p, "completion timing")
@@ -207,7 +338,7 @@ def validate_snr(value, as_of):
         candle = utc(value["candle_utc"], p)
         known = utc(value["available_at_utc"], p)
         require(type(value["completed"]) is bool and candle <= known <= cutoff, p, "visibility")
-        end = candle + timedelta(minutes=TIMEFRAMES[value["timeframe"]])
+        end = recorded_close(value["timeframe"], candle)
         require((end <= known) if value["completed"] else (known < end), p, "completion timing")
     else:
         require(all(value[k] is None for k in ("value","direction","slope","change","candle_utc",
@@ -220,7 +351,7 @@ def validate_snr(value, as_of):
         object_fields(sample, ("candle_utc","available_at_utc","value"), p)
         t = utc(sample["candle_utc"], p)
         known = utc(sample["available_at_utc"], p)
-        require(t + timedelta(minutes=TIMEFRAMES[value["timeframe"]]) <= known <= cutoff
+        require(recorded_close(value["timeframe"], t) <= known <= cutoff
                 and (previous is None or t > previous), p, "history not causal/ordered")
         number(sample["value"], p)
         if value["availability"] == "available":

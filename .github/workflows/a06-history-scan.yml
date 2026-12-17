@@ -1,0 +1,70 @@
+name: A06 redacted historical secret scan
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/a06-history-scan.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  scan:
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'security/a06-')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Obtain checksum-pinned Gitleaks
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' -o gitleaks.tar.gz https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          echo '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gitleaks.tar.gz' | sha256sum --check --status
+          tar -xzf gitleaks.tar.gz gitleaks
+      - name: Scan fetched reachable Git history; counts only
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          # Explicit default configuration; do not trust historical repo suppression rules.
+          printf '[extend]\nuseDefault = true\n' > "$RUNNER_TEMP/a06-gitleaks.toml"
+          echo "Reachable commit count: $(git rev-list --all --count)"
+          echo "Fetched reference count: $(git for-each-ref --format='%(refname)' | wc -l)"
+          set +e
+          "$RUNNER_TEMP/gitleaks" git . --config "$RUNNER_TEMP/a06-gitleaks.toml" --log-opts="--all --full-history" --redact=100 --report-format=json --report-path="$RUNNER_TEMP/a06-findings.json" --exit-code=17 --no-banner > "$RUNNER_TEMP/a06-scanner.log" 2>&1
+          result=$?
+          set -e
+          python - "$result" "$RUNNER_TEMP/a06-findings.json" <<'PY'
+          import collections
+          import json
+          import pathlib
+          import re
+          import sys
+          code = int(sys.argv[1])
+          if code not in (0, 17):
+              print("Scanner execution failed; no sensitive diagnostics published.")
+              sys.exit(2)
+          report = pathlib.Path(sys.argv[2])
+          if not report.is_file():
+              print("Expected report missing; scan not accepted.")
+              sys.exit(2)
+          findings = json.loads(report.read_text(encoding="utf-8"))
+          if not isinstance(findings, list):
+              print("Unexpected report format; scan not accepted.")
+              sys.exit(2)
+          print(f"Historical candidate findings: {len(findings)}")
+          counts = collections.Counter(
+              rule if re.fullmatch(r"[A-Za-z0-9_-]{1,80}", rule) else "other"
+              for row in findings
+              for rule in [str(row.get("RuleID", "unknown"))]
+          )
+          for rule, count in sorted(counts.items()):
+              print(f"Rule {rule}: {count}")
+          if code == 17 or findings:
+              print("Candidate findings require private owner-side review; no raw report uploaded.")
+              sys.exit(1)
+          print("No candidates detected in fetched reachable history by this scanner.")
+          PY

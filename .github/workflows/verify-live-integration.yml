@@ -1,0 +1,94 @@
+name: Verify Live First integrated application
+on:
+  pull_request:
+    paths:
+      - 'src/live_first_runtime.py'
+      - 'src/contextual_runtime.py'
+      - 'tests/test_contextual_runtime.py'
+      - 'scripts/check_contextual_runtime_browser.py'
+      - 'src/live_first_sources.py'
+      - 'src/live_first_app.py'
+      - 'dashboard/**'
+      - 'tests/test_live_first_runtime.py'
+      - 'tests/test_a07_combined_runtime.py'
+      - '.github/workflows/verify-live-integration.yml'
+permissions:
+  contents: read
+jobs:
+  integration:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 35
+    env:
+      PYTHONPATH: ${{ github.workspace }}:${{ github.workspace }}/src
+      GIT_AUTHOR_NAME: CI Fixture
+      GIT_AUTHOR_EMAIL: ci-fixture@example.invalid
+      GIT_COMMITTER_NAME: CI Fixture
+      GIT_COMMITTER_EMAIL: ci-fixture@example.invalid
+      INTEGRATION_EVIDENCE: integration-evidence.json
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - run: python -m pip install -r requirements.txt -r requirements-live-integration.txt playwright
+      - name: Focused integrated runtime and resource measurements
+        run: /usr/bin/time -v python -m pytest -q -s tests/test_live_first_runtime.py tests/test_contextual_runtime.py tests/test_a07_combined_runtime.py --junitxml=integration-tests.xml
+      - name: Full regression suite
+        run: python -m pytest -q --junitxml=integration-full.xml
+      - run: python -m dashboard.export_fixtures
+      - run: npm install && npm run build && npx playwright install --with-deps chromium && npm test
+        working-directory: dashboard
+      - name: Actual local backend and dashboard
+        run: |
+          python -m playwright install chromium
+          python -m src.live_first_app > integration-server.log 2>&1 &
+          PID=$!
+          trap 'kill "$PID" 2>/dev/null || true' EXIT
+          for n in $(seq 1 60); do curl -fsS http://127.0.0.1:8765/api/health && break; sleep 1; done
+          python scripts/check_live_integration_browser.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: live-first-integration-evidence
+          path: |
+            integration-evidence.json
+            integration-tests.xml
+            integration-full.xml
+            integration-dashboard.png
+            integration-server.log
+
+  contextual-runtime:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    env:
+      PYTHONPATH: ${{ github.workspace }}:${{ github.workspace }}/src
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - run: python -m pip install -r requirements.txt -r requirements-live-integration.txt playwright
+      - name: Focused contextual runtime and timing
+        run: python -m pytest -q -s tests/test_contextual_runtime.py --junitxml=contextual-runtime-tests.xml
+      - run: npm install && npm run build
+        working-directory: dashboard
+      - run: python -m playwright install --with-deps chromium
+      - name: Actual contextual loopback backend and browser
+        run: python scripts/check_contextual_runtime_browser.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: contextual-runtime-evidence
+          path: |
+            contextual-runtime-tests.xml
+            contextual-runtime-dashboard.png

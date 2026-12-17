@@ -1,7 +1,7 @@
 """Local, append-only Live First recorder. No trading calculations or provider calls."""
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 import json
 import os
@@ -16,6 +16,14 @@ from .live_contracts import (
     validate_event_sequence, validate_instrument, validate_record_event,
     validate_snapshot, validate_snapshot_sequence, validate_snr,
 )
+from . import live_contracts as _contracts
+
+# Read-only acceptance of UTC-aligned 4h records written before CME session
+# alignment. Contracts that predate session alignment have no such scope because
+# they accept those records natively (the pinned-application CI job runs this
+# recorder against them). Without the scope, verify() validates with the
+# contracts present, never more leniently than they do.
+legacy_utc_4h_records = getattr(_contracts, "legacy_utc_4h_records", nullcontext)
 
 SCHEMA = 1
 DEFAULT_DIRECTORY = Path("data/session-recordings")
@@ -621,8 +629,11 @@ class SessionStorage:
                 return {"events":0,"snapshots":0}
             events = self.events_at(session_id,end["available"])
             snapshots = self.snapshots_at(session_id,end["available"])
-            validate_event_sequence(events,json.loads(session["instrument"]))
-            validate_snapshot_sequence(snapshots)
+            # Ledgers recorded before CME session-aligned 4h keep their legacy UTC
+            # 4h records; the audit accepts both conventions, writes stay aligned.
+            with legacy_utc_4h_records():
+                validate_event_sequence(events,json.loads(session["instrument"]))
+                validate_snapshot_sequence(snapshots)
             check(len(snapshots)==self._one("SELECT count(*) FROM snapshots WHERE session_id=?",
                                            (session_id,))[0],"unpublished snapshot")
             for row in self._db.execute("SELECT b.* FROM bundle_extras b JOIN snapshots s USING(snapshot_id) "
