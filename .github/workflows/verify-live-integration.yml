@@ -10,6 +10,7 @@ on:
       - 'src/live_first_app.py'
       - 'dashboard/**'
       - 'tests/test_live_first_runtime.py'
+      - 'tests/test_a07_combined_runtime.py'
       - '.github/workflows/verify-live-integration.yml'
 permissions:
   contents: read
@@ -36,7 +37,7 @@ jobs:
           node-version: '22'
       - run: python -m pip install -r requirements.txt -r requirements-live-integration.txt playwright
       - name: Focused integrated runtime and resource measurements
-        run: /usr/bin/time -v python -m pytest -q -s tests/test_live_first_runtime.py tests/test_contextual_runtime.py --junitxml=integration-tests.xml
+        run: /usr/bin/time -v python -m pytest -q -s tests/test_live_first_runtime.py tests/test_contextual_runtime.py tests/test_a07_combined_runtime.py --junitxml=integration-tests.xml
       - name: Full regression suite
         run: python -m pytest -q --junitxml=integration-full.xml
       - run: python -m dashboard.export_fixtures
