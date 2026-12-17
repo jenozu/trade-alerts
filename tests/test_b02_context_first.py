@@ -314,3 +314,24 @@ def test_superseded_strategy_exception_cannot_block_newer_context(monkeypatch):
     o._run_strategy(jobs[0])
     assert pub.get()["bundle"]["snapshot"]["snapshot_id"]==newest
     assert not o.was_blocked
+
+
+def test_original_lease_expiring_during_full_sidecar_is_withheld(monkeypatch):
+    import src.live_first_runtime as runtime_module
+    clock=[100.0]
+    monkeypatch.setattr(runtime_module,"monotonic",lambda:clock[0])
+    published=[]
+    src,pub,o,jobs=captured_runtime(lease_seconds=20,on_publish=published.append)
+    o.consume(src.view())
+    partial=o.engine.last_snapshot()
+    before=len(published)
+    original=o._envelope
+    def slow_sidecar(*args,**kwargs):
+        result=original(*args,**kwargs)
+        if kwargs.get("stage")=="full": clock[0]=121.0
+        return result
+    monkeypatch.setattr(o,"_envelope",slow_sidecar)
+    o._run_strategy(jobs[0])
+    assert pub.get()["bundle"] is None and len(published)==before
+    assert o.engine.last_snapshot()["snapshot_id"]==partial["snapshot_id"]
+    assert o.stats["strategy_withheld_expired"]==1 and o.stats["strategy_published"]==0

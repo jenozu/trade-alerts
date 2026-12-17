@@ -169,3 +169,20 @@ def test_seeded_analysis_routes_through_runtime_snr_with_the_view_seed():
     finally:
         runtime_module.runtime_snr = original
     runtime.close()
+
+
+def test_live_same_observation_after_expiry_cannot_mint_new_lease(frozen,monkeypatch):
+    src,runtime=seeded("live")
+    view=src.view(); view["provisional"]=None
+    cutoff=datetime.fromisoformat(view["as_of_utc"])
+    frozen.value=cutoff
+    clock=[100.0]
+    monkeypatch.setattr(runtime_module,"monotonic",lambda:clock[0])
+    runtime.publication.lease=20
+    runtime.consume(live_view(view,cutoff+timedelta(seconds=180)))
+    original=published(runtime)
+    assert original["publication_expires_utc"]==(cutoff+timedelta(seconds=20)).isoformat()
+    clock[0]=121.0; frozen.value=cutoff+timedelta(seconds=1)
+    runtime.consume(live_view(advance(view,1),cutoff+timedelta(seconds=240)))
+    assert runtime.publication.get()["bundle"] is None and runtime.publication.at==100.0
+    runtime.close()

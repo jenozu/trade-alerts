@@ -389,8 +389,8 @@ class Orchestrator:
                 if self.publication.lease_expired(job["lease_started"]):
                     self.stats["strategy_withheld_expired"]+=1; return
                 envelope=self._envelope(s,job,stage="full")
-                if envelope is None:
-                    # Original receipt/completed deadlines passed while computing:
+                if envelope is None or self.publication.lease_expired(job["lease_started"]):
+                    # Original server/receipt/completed deadlines passed while computing:
                     # never publish late, never extend; the partial expires on its own.
                     self.stats["strategy_withheld_expired"]+=1; return
                 if job["revises"] is not None and envelope["status"]!="ready":
