@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 from src.live_contracts import (
     CONTRACT_TYPE, SCHEMA_VERSION, TIMEFRAMES, SNR_VERSION, stable_drawing_id, digest,
     validate_snapshot, validate_snapshot_sequence, validate_candle_series,
-    validate_event_sequence,
+    validate_event_sequence, session_bucket, candle_close,
 )
 
 ET = ZoneInfo("America/New_York")
@@ -55,7 +55,7 @@ def instrument(quarter="2026-12"):
 
 def candle(start, open_ticks, close_ticks, tf="1m", completed=True, received=None, inst=None, volume=100):
     i = inst or instrument()
-    end = start+timedelta(minutes=TIMEFRAMES[tf])
+    end = candle_close(tf, start)
     known = received or (end if completed else start+timedelta(seconds=15))
     return {"instrument":deepcopy(i),"timeframe":tf,"open_utc":iso(start),"close_utc":iso(end),
             "available_at_utc":iso(known),"received_at_utc":iso(known),"completed":completed,
@@ -95,18 +95,18 @@ def history(case="bullish_continuation"):
 
 
 def aggregate_complete(rows, timeframe):
-    """Fixture-only UTC-aligned full buckets. Not production resample parity."""
+    """Fixture-only full buckets on the shared CME session buckets (UTC buckets
+    for 1m..1h; 18:00 ET anchored 4h with a 3h final bucket). Not a resampler."""
     if timeframe=="1m":
         return deepcopy(rows)
     buckets={}
-    seconds=TIMEFRAMES[timeframe]*60
     for c in rows:
-        t=datetime.fromisoformat(c["open_utc"])
-        key=int(t.timestamp())//seconds*seconds
-        buckets.setdefault(key,[]).append(c)
+        bounds=session_bucket(timeframe,datetime.fromisoformat(c["open_utc"]))
+        if bounds is not None:
+            buckets.setdefault(bounds,[]).append(c)
     result=[]
-    for key,group in sorted(buckets.items()):
-        if len(group)!=TIMEFRAMES[timeframe]:
+    for (start,end),group in sorted(buckets.items()):
+        if len(group)!=int((end-start).total_seconds()//60):
             continue
         first,last=group[0],group[-1]
         result.append({**deepcopy(first),"timeframe":timeframe,"close_utc":last["close_utc"],

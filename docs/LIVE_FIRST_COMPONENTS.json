@@ -1,0 +1,20 @@
+{
+  "main": "cd8e43158cc31d9dc1ebfcc062c64c34e558bd29",
+  "components": {
+    "22": "98b86e77164b22817eee91fe1a4fcb344ad21755",
+    "23": "48aea20f1919e4f5edbb9e4dcf7b30a4612f323f",
+    "24": "d28d295b45630895d5b3ca3b5281794b0b343ae7",
+    "25": "aa70f8c01763288714bfd725ed7f9b7067993802",
+    "26": "93843abc289332f9459093339adc43f315510aeb",
+    "27": "e71ea49936058ebac80717f9f066ad11c04b0201"
+  },
+  "combined": "1c24e72679e361abe369e6bcd957abadd3fac389",
+  "component_ci": {
+    "23": 48933029293,
+    "24": 49012229388,
+    "25": 49038367508,
+    "26": 49047776252,
+    "27": 49068503473
+  },
+  "recording": "not found among open PRs or branches"
+}

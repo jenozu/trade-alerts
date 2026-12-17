@@ -148,10 +148,10 @@ def run_check(*, source_root, cache_dir, output_dir, boundary, completed_through
     # Include orchestration and transitive feature dependencies, not only the old
     # producer's incomplete feature manifest. Full tracked tree is commit-locked.
     for path in sorted((repository / "src").glob("*.py")):
-        files[f"code:{path.relative_to(repository)}"] = path
+        files[f"code:{path.relative_to(repository).as_posix()}"] = path
     for path in (repository / "run_pipeline.py", repository / "scripts/run_isolated_rollover_check.py",
                  repository / "scripts/run_isolated_cache_replay.py"):
-        files[f"code:{path.relative_to(repository)}"] = path
+        files[f"code:{path.relative_to(repository).as_posix()}"] = path
     lock = build_input_lock(experiment_id="DIAGNOSTIC-ISOLATED-ROLLOVER", root=repository,
         files=files, years=sorted({int(t.year) for part in segments for t in part.timestamp}),
         contracts=[str(part.contract.iloc[0]) for part in segments],
