@@ -6,6 +6,8 @@ the caller. Consumers must persist the validated bytes append-only.
 from __future__ import annotations
 
 import hashlib
+from collections import OrderedDict
+from threading import Lock
 import json
 import math
 from contextlib import contextmanager
@@ -299,10 +301,50 @@ def validate_candle(value, instrument=None, as_of=None):
     return detached(value)
 
 
+# B02: a successful series validation is a pure function of the exact bytes of
+# every candle, the expected instrument, timeframe, as-of and the legacy-4h read
+# scope. Identical inputs are re-validated up to 8 times per runtime cycle, so
+# successes (never failures) are memoised by a digest of those exact inputs.
+# Any changed byte, field, cutoff or scope misses the cache and is validated in
+# full. Bounded; thread safe.
+_SERIES_MEMO = OrderedDict()
+_SERIES_MEMO_LOCK = Lock()
+_SERIES_MEMO_SIZE = 16
+
+
+def _series_key(candles, instrument, timeframe, as_of):
+    h = hashlib.sha256()
+    for part in (instrument, timeframe, as_of, _LEGACY_UTC_4H.get(), len(candles)):
+        h.update(canonical_bytes(part)); h.update(b"\x00")
+    for c in candles:
+        h.update(canonical_bytes(c)); h.update(b"\x00")
+    return h.digest()
+
+
 def validate_candle_series(candles, instrument, timeframe, as_of=None):
     """Strict normalized series; gaps are returned, duplicates/order errors rejected.
     Gaps are calendar-agnostic and must be classified by the feed/session owner.
     """
+    try:
+        key = _series_key(candles, instrument, timeframe, as_of)
+    except (TypeError, ValueError, OverflowError):
+        key = None  # not canonical JSON: the full validation below rejects it
+    if key is not None:
+        with _SERIES_MEMO_LOCK:
+            hit = _SERIES_MEMO.get(key)
+            if hit is not None:
+                _SERIES_MEMO.move_to_end(key)
+                return list(hit)
+    gaps = _validate_candle_series(candles, instrument, timeframe, as_of)
+    if key is not None:
+        with _SERIES_MEMO_LOCK:
+            _SERIES_MEMO[key] = tuple(gaps)
+            while len(_SERIES_MEMO) > _SERIES_MEMO_SIZE:
+                _SERIES_MEMO.popitem(last=False)
+    return gaps
+
+
+def _validate_candle_series(candles, instrument, timeframe, as_of=None):
     validate_instrument(instrument)
     enum(timeframe, TIMEFRAMES, "timeframe")
     previous = None

@@ -3,17 +3,17 @@ from __future__ import annotations
 
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
-from threading import Lock
+from threading import Condition, Lock, RLock, Thread
 from time import monotonic
 from uuid import uuid4
 from typing import Protocol
 
-from src.live_contracts import (TIMEFRAMES, utc, validate_candle_series,
+from src.live_contracts import (ContractError, TIMEFRAMES, utc, validate_candle_series,
     validate_candle, validate_instrument, validate_snapshot, same_metadata,
     source_namespace, canonical_bytes, digest, candle_close, session_bucket,
     session_buckets_between, is_session_open, is_scheduled_trading_minute,
     session_open_at_or_after)
-from src.live_first_analysis import ContinuousAnalysis
+from src.live_first_analysis import ContinuousAnalysis, is_context_first
 from src.contextual_runtime import contextual_display, diagnostic_only_feed, observation_feed
 from src.signed_snr import build_multitimeframe_signed_snr, PERIOD as SNR_PERIOD
 from structure import load_strategy_config
@@ -263,8 +263,17 @@ class Publication:
                 return {"mode":self.value["mode"],"status":"publication_expired","bundle":None}
             return deepcopy(self.value)
 
+CONTEXT_FIRST_STATUS = "context_ready_analysis_pending"
+
 class Orchestrator:
-    def __init__(self, mode="synthetic", *, approved_gaps=(), recorder=None, publication=None):
+    """Single-owner runtime. With background_strategy=True (B02) the full legacy
+    strategy runs on one worker thread while the runtime thread publishes the
+    independent SNR/context snapshot first. Every engine commit and publication
+    goes through one writer lock; a strategy result commits only as the revision
+    of the still-current context-first snapshot (or, for a preview-only change,
+    only if nothing else committed meanwhile), otherwise it is discarded."""
+    def __init__(self, mode="synthetic", *, approved_gaps=(), recorder=None, publication=None,
+                 background_strategy=False, partial_requested=None, on_publish=None):
         if mode not in ("synthetic","mock","live"): raise ValueError("unknown runtime mode")
         if recorder is not None and mode!="synthetic": raise ValueError("provider recording disabled")
         self.mode=mode; self.approved=tuple(approved_gaps); self.recorder=recorder
@@ -274,9 +283,120 @@ class Orchestrator:
         self.run=uuid4().hex; self.epoch=0; self.failed=False; self.was_blocked=False
         self.last_preview=None; self.last_feed=None; self.last_error=None
         self.processed=0
+        self.background=background_strategy
+        self.partial_requested=partial_requested or (lambda: False)
+        self.on_publish=on_publish or (lambda value: None)
+        self.writer=RLock()
+        self.stats=dict(context_first=0,strategy_published=0,strategy_superseded=0,
+                        strategy_withheld_expired=0,strategy_failed=0,skipped_busy=0)
+        self._jobs=Condition(Lock()); self._job=None; self._running=False
+        self._worker=None; self._closed=False
+    def _set(self, value):
+        with self.writer:
+            self.publication.set(value)
+            self.on_publish(self.publication.get())
     def block(self, reason):
         self.was_blocked=True
-        self.publication.set(dict(mode=self.mode,status=reason,bundle=None))
+        self._set(dict(mode=self.mode,status=reason,bundle=None))
+    # -- B02 background strategy worker ----------------------------------------
+    def strategy_busy(self):
+        with self._jobs:
+            return self._running or self._job is not None
+    def _submit(self, job):
+        with self._jobs:
+            if self._worker is None:
+                self._worker=Thread(target=self._work,daemon=True,name="mnq-strategy")
+                self._worker.start()
+            if self._job is not None: self.stats["strategy_superseded"]+=1
+            self._job=job; self._jobs.notify()
+    def _work(self):
+        while True:
+            with self._jobs:
+                while self._job is None and not self._closed: self._jobs.wait()
+                if self._closed: return
+                job,self._job=self._job,None; self._running=True
+            try:
+                self._run_strategy(job)
+            finally:
+                with self._jobs: self._running=False
+    def _run_strategy(self, job):
+        engine,at,inst=job["engine"],job["at"],job["inst"]
+        try:
+            s,commit=engine.prepare(job["part"],as_of_utc=at.isoformat(),connection="connected",
+                provisional=job["preview"],signed_snr=job["snr"]["completed"],snr_instrument=inst,
+                analysis_at_utc=max(at,datetime.now(UTC)).isoformat(),
+                publication_clock=lambda:max(at,datetime.now(UTC)).isoformat(),
+                revises=job["revises"])
+            s=validate_snapshot(s,expected_namespace=source_namespace(inst),
+                expected_analysis_origin=engine.analysis_origin)
+            with self.writer:
+                current=self.publication.get().get("bundle")
+                current_id=current["snapshot"]["snapshot_id"] if current else None
+                # The envelope this result was computed against must still be the
+                # one published: never overwrite a block, a newer snapshot or a
+                # different epoch.
+                if (engine is not self.engine or job["epoch"]!=self.epoch
+                        or current_id is None or current_id!=job["expect_current"]):
+                    self.stats["strategy_superseded"]+=1; return
+                envelope=self._envelope(s,job,stage="full")
+                if envelope is None:
+                    # Original receipt/completed deadlines passed while computing:
+                    # never publish late, never extend; the partial expires on its own.
+                    self.stats["strategy_withheld_expired"]+=1; return
+                try:
+                    commit()
+                except ContractError:
+                    self.stats["strategy_superseded"]+=1; return
+                self._set(envelope)
+                if self.recorder: self.recorder.publish(deepcopy(envelope["bundle"]))
+                self.stats["strategy_published"]+=1
+        except Exception as exc:
+            self.stats["strategy_failed"]+=1
+            with self.writer:
+                if engine is self.engine and job["epoch"]==self.epoch:
+                    self.last_error=str(exc) if self.mode!="live" else type(exc).__name__
+                    self.block("input_or_analysis_rejected:"+type(exc).__name__)
+    def _envelope(self, s, job, *, stage):
+        """Bundle plus display sidecar from one immutable observation and cutoff.
+        Returns None when a live original deadline has passed (fail closed)."""
+        frames,previews,snr,view=job["frames"],job["previews"],job["snr"],job["view"]
+        if s['feed']['freshness']!='fresh': snr=dict(snr,provisional={k:None for k in TIMEFRAMES})
+        bundle=dict(snapshot=s,candles={k:v[-240:]+([previews[k]] if previews[k] else [])
+            for k,v in frames.items()},provisional_snr=snr["provisional"],snr_alignment=snr["alignment"] if s["feed"]["freshness"]=="fresh" else None,
+            processing_ms=(monotonic()-job["started"])*1000)
+        # Warmup/gate/provider-feed state is display-only. It is published
+        # beside the bundle, never inside it, so the published bundle is
+        # exactly the recorded bundle (session storage protocol).
+        context_started=monotonic()
+        # The sidecar is derived from the full exact observed prefix and
+        # the observation feed, never the seed or the strategy-gated feed.
+        context=contextual_display(s,job["part"],view,mode=self.mode,
+            sessions=self.sessions,approved=self.approved)
+        display=readiness(snr["completed"],job["snr_frames"],context["market_feed"],job["ready"])
+        # Preserve the exact existing display contract for unseeded/synthetic views.
+        if job["seed"] is not None:
+            display["snr_seed_quality"]=job["seed_quality"]
+        if job["seed_quality"].get("historical_atr_only"):
+            for tf in TIMEFRAMES:
+                display["warmup"][tf]["completed_bars"]=len(frames[tf])
+        display["contextual_levels"]=context
+        display["contextual_processing_ms"]=(monotonic()-context_started)*1000
+        if self.background:
+            # B02: explicit analysis stage. context_first = independent SNR and
+            # observed context only; the full strategy has not run for this cutoff.
+            display["analysis_stage"]=stage
+        bundle["processing_ms"]=(monotonic()-job["started"])*1000
+        if self.mode=="live":
+            deadline=view.get("provider_expires_utc")
+            now=datetime.now(UTC)
+            if deadline is None or now>=stamp(deadline): return None
+            last=s["last_completed_candle"]; bound=context["market_feed"]["max_completed_age_seconds"]
+            if last is None or bound is None or (now-stamp(last["close_utc"])).total_seconds()>bound:
+                return None
+        fresh=job["ready"] and s["feed"]["freshness"]=="fresh" and context["fresh"]
+        status=("ready" if stage=="full" else CONTEXT_FIRST_STATUS) if fresh else "warming_up_or_degraded"
+        return dict(mode=self.mode,status=status,bundle=bundle,display=display,
+            provider_expires_utc=view.get("provider_expires_utc") if self.mode=="live" else None)
     def _new_engine(self, instrument, key, bound):
         self.epoch+=1
         self.engine=ContinuousAnalysis(instrument,self.strategy,self.sessions,
@@ -354,7 +474,16 @@ class Orchestrator:
                             and (not rows or current_health["last_received_utc"] is not None
                                 and stamp(current_health["last_received_utc"])>=stamp(rows[-1]["received_at_utc"]))):
                         return
-            self.publication.updating(self.mode)
+            new_bars=len(rows)>len(self.prefix) or not self.prefix
+            if self.background and not diagnostic_only and not new_bars and self.strategy_busy() \
+                    and not self.partial_requested():
+                # Preview-only change while the strategy is computing: keep the
+                # current envelope on its ORIGINAL lease (no renewal), process later.
+                self.stats["skipped_busy"]+=1
+                return
+            # Captured before the "updating" relabel below (B02 stage decision).
+            prior_envelope=self.publication.get()
+            with self.writer: self.publication.updating(self.mode)
             counts=range(len(self.prefix)+1,len(rows)+1) if self.prefix else [len(rows)]
             if len(rows)==len(self.prefix): counts=[len(rows)]
             for count in counts:
@@ -388,48 +517,45 @@ class Orchestrator:
                 observation = observation_feed(view, dict(as_of_utc=at.isoformat(), instrument=inst,
                     last_completed_candle=part[-1] if part else None), mode=self.mode) if final else None
                 connection="connected" if ready and final and observation["freshness"]=="fresh" else "disconnected"
-                s=self.engine.update(part,as_of_utc=at.isoformat(),connection=connection,
-                    provisional=p,signed_snr=snr['completed'],snr_instrument=inst,
-                    analysis_at_utc=max(at,datetime.now(UTC)).isoformat(),
-                    publication_clock=lambda:max(at,datetime.now(UTC)).isoformat())
-                if s['feed']['freshness']!='fresh': snr['provisional']={k:None for k in TIMEFRAMES}
-                s=validate_snapshot(s,expected_namespace=source_namespace(inst),
-                    expected_analysis_origin=self.engine.analysis_origin)
-                self.last_cutoff=at; self.processed+=1
-                if final:
-                    bundle=dict(snapshot=s,candles={k:v[-240:]+([previews[k]] if previews[k] else [])
-                        for k,v in frames.items()},provisional_snr=snr["provisional"],snr_alignment=snr["alignment"] if s["feed"]["freshness"]=="fresh" else None,
-                        processing_ms=(monotonic()-started)*1000)
-                    # Warmup/gate/provider-feed state is display-only. It is published
-                    # beside the bundle, never inside it, so the published bundle is
-                    # exactly the recorded bundle (session storage protocol).
-                    context_started=monotonic()
-                    # The sidecar is derived from the full exact observed prefix and
-                    # the observation feed, never the seed or the strategy-gated feed.
-                    context=contextual_display(s,part,view,mode=self.mode,
-                        sessions=self.sessions,approved=self.approved)
-                    display=readiness(snr["completed"],snr_frames,context["market_feed"],ready)
-                    # Preserve the exact existing display contract for unseeded/synthetic views.
-                    if seed is not None:
-                        display["snr_seed_quality"]=seed_quality
-                    if seed_quality.get("historical_atr_only"):
-                        for tf in TIMEFRAMES:
-                            display["warmup"][tf]["completed_bars"]=len(frames[tf])
-                    display["contextual_levels"]=context
-                    display["contextual_processing_ms"]=(monotonic()-context_started)*1000
-                    bundle["processing_ms"]=(monotonic()-started)*1000
-                    if self.mode=="live":
-                        deadline=view.get("provider_expires_utc")
-                        now=datetime.now(UTC)
-                        if deadline is None or now>=stamp(deadline):
-                            self.block("trade_receipt_expired"); return
-                        last=s["last_completed_candle"]; bound=context["market_feed"]["max_completed_age_seconds"]
-                        if last is None or bound is None or (now-stamp(last["close_utc"])).total_seconds()>bound:
-                            self.block("completed_bar_expired"); return
-                    status="ready" if ready and s["feed"]["freshness"]=="fresh" and context["fresh"] else "warming_up_or_degraded"
-                    self.publication.set(dict(mode=self.mode,status=status,bundle=bundle,display=display,
-                        provider_expires_utc=view.get("provider_expires_utc") if self.mode=="live" else None))
-                    if self.recorder: self.recorder.publish(deepcopy(bundle))
+                job=dict(engine=self.engine,epoch=self.epoch,inst=inst,at=at,part=part,preview=p,
+                    frames=frames,previews=previews,snr=snr,snr_frames=snr_frames,seed=seed,
+                    seed_quality=seed_quality,ready=ready,view=view,started=started,revises=None)
+                # B02: only a final, fully ready, fresh observation can run the strategy.
+                deferred=self.background and final and connection=="connected"
+                if deferred:
+                    current_full=(prior_envelope.get("bundle") is not None and prior_envelope.get("status")=="ready"
+                        and (prior_envelope.get("display") or {}).get("analysis_stage")=="full")
+                    context_first=new_bars or self.partial_requested() or not current_full
+                with self.writer:
+                    s=self.engine.update(part,as_of_utc=at.isoformat(),connection=connection,
+                        provisional=p,signed_snr=snr['completed'],snr_instrument=inst,
+                        analysis_at_utc=max(at,datetime.now(UTC)).isoformat(),
+                        publication_clock=lambda:max(at,datetime.now(UTC)).isoformat(),
+                        strategy=False) if deferred and context_first else None
+                    if s is None and not deferred:
+                        s=self.engine.update(part,as_of_utc=at.isoformat(),connection=connection,
+                            provisional=p,signed_snr=snr['completed'],snr_instrument=inst,
+                            analysis_at_utc=max(at,datetime.now(UTC)).isoformat(),
+                            publication_clock=lambda:max(at,datetime.now(UTC)).isoformat())
+                    if s is not None:
+                        s=validate_snapshot(s,expected_namespace=source_namespace(inst),
+                            expected_analysis_origin=self.engine.analysis_origin)
+                    self.last_cutoff=at; self.processed+=1
+                    if final and s is not None:
+                        envelope=self._envelope(s,job,stage="context_first" if deferred else "full")
+                        if envelope is None:
+                            reason=("trade_receipt_expired" if view.get("provider_expires_utc") is None
+                                or datetime.now(UTC)>=stamp(view["provider_expires_utc"]) else "completed_bar_expired")
+                            self.block(reason); return
+                        self._set(envelope)
+                        if deferred: self.stats["context_first"]+=1
+                        if self.recorder: self.recorder.publish(deepcopy(envelope["bundle"]))
+                if deferred:
+                    # Context-first snapshot is revised at the identical cutoff; a
+                    # preview-only change computes a new full snapshot directly.
+                    current=self.publication.get().get("bundle")
+                    self._submit(dict(job,revises=s["snapshot_id"] if s is not None else None,
+                        expect_current=current["snapshot"]["snapshot_id"] if current else None))
             self.prefix=list(rows); self.last_preview=deepcopy(preview)
             # A degraded diagnostic publication cannot carry a strategy thesis
             # into recovery. The ordinary recovery path resets the dataset.
@@ -438,6 +564,15 @@ class Orchestrator:
             # Do not expose provider exceptions, raw events, or stale signals.
             self.last_error=str(exc) if self.mode!="live" else type(exc).__name__
             self.block("input_or_analysis_rejected:"+type(exc).__name__)
+    def close_worker(self, timeout=10):
+        """Stop the strategy worker; a running computation finishes but its result
+        cannot publish (the epoch is retired)."""
+        with self._jobs:
+            self._closed=True; self._job=None; self._jobs.notify_all()
+            worker=self._worker
+        with self.writer: self.epoch+=1
+        if worker is not None: worker.join(timeout)
     def close(self):
+        self.close_worker()
         self.block("stopped")
         if self.recorder: self.recorder.close()

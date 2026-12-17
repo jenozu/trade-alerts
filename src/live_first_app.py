@@ -80,7 +80,10 @@ def create_app(mode="synthetic", *, refresh_clock=None, refresh_timeout=30.0, su
             if record_synthetic and app.state.workspace is not None:
                 from src.dashboard_workspace import SyntheticRecorder
                 recorder=SyntheticRecorder(app.state.workspace)
-            runtime=Orchestrator(mode,approved_gaps=source.gaps if mode!="live" else gaps,publication=publication,recorder=recorder)
+            # B02: the full strategy runs on a worker; independent SNR/context is
+            # published first. Refresh completion is evaluated on every publication.
+            runtime=Orchestrator(mode,approved_gaps=source.gaps if mode!="live" else gaps,publication=publication,recorder=recorder,
+                background_strategy=True,partial_requested=refresh.has_pending,on_publish=refresh.tick)
             if mode=="live":
                 # The live hub delivers ~10 events/s and step() handles one event,
                 # so a once-per-second step() fell further behind every second and
@@ -89,7 +92,10 @@ def create_app(mode="synthetic", *, refresh_clock=None, refresh_timeout=30.0, su
                 # views under the same lock and runs outside it.
                 feed_thread=Thread(target=pump,args=(source,),daemon=True,name="mnq-feed"); feed_thread.start()
             while not stop.is_set():
-                if mode!="live": source.step()
+                # A simulated clock only advances while the strategy worker is idle
+                # (bars arrive slower than analysis, as in live trading) or when a
+                # manual refresh asks for new evidence.
+                if mode!="live" and (not runtime.strategy_busy() or refresh.has_pending()): source.step()
                 if feed_error: raise RuntimeError("feed_thread_failed")
                 with feed_lock:
                     manager=getattr(source,"manager",source)
@@ -111,6 +117,7 @@ def create_app(mode="synthetic", *, refresh_clock=None, refresh_timeout=30.0, su
             publication.set(dict(mode=mode,status="runtime_failed:"+type(exc).__name__,bundle=None))
         finally:
             stopping=stop.is_set()
+            if runtime: runtime.close_worker()
             if source:
                 stop.set()  # also ends the live feed thread
                 with feed_lock: source.close()

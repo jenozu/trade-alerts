@@ -30,8 +30,14 @@ class FixtureSource:
 
 
 class FixtureOrchestrator:
-    def __init__(self, mode, *, approved_gaps=(), publication=None, recorder=None):
+    def __init__(self, mode, *, approved_gaps=(), publication=None, recorder=None, **_b02):
+        # B02 runtime options (background strategy, refresh hooks) do not apply
+        # to this fixture publisher, which is synchronous by construction.
         self.mode, self.publication, self.recorder, self.sequence = mode, publication, None, 1
+
+    def strategy_busy(self): return False
+
+    def close_worker(self): pass
 
     def consume(self, view):
         self.sequence += 1

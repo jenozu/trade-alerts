@@ -13,13 +13,14 @@ import math
 import os
 import tempfile
 from pathlib import Path
+from threading import Lock
 from zoneinfo import ZoneInfo
 
 import pandas as pd
 
 from src.live_contracts import (
     CONTRACT_TYPE, SCHEMA_VERSION, TIMEFRAMES, SNR_VERSION, ContractError,
-    canonical_bytes, digest, identity, require, utc, same_metadata, validate_candle,
+    canonical_bytes, detached, digest, identity, require, utc, same_metadata, validate_candle,
     validate_candle_series, validate_instrument, validate_snapshot,
     validate_snapshot_sequence, validate_snr, stable_drawing_id,
 )
@@ -49,6 +50,15 @@ from live_setup_state import (
 )
 
 ET = ZoneInfo("America/New_York")
+# B02: a context-first snapshot is a fresh canonical NO ANALYSIS snapshot published
+# before the full strategy finishes. It carries this explicit warning and is later
+# superseded at the identical cutoff by the full-strategy revision.
+CONTEXT_FIRST_WARNING = "Full strategy analysis pending: independent SNR/context only"
+
+def is_context_first(snapshot):
+    """True for a B02 context-first (partial, strategy-pending) snapshot."""
+    return (snapshot.get("setup_state") == "NO ANALYSIS"
+            and CONTEXT_FIRST_WARNING in (snapshot.get("warnings") or []))
 STATE_MAP = {
     "ARMED": "WAIT", "LIQUIDITY_REACHED": "WATCH", "LEVEL_REACHED": "WATCH",
     "SWEEP_CONFIRMED": "WATCH", "DISPLACEMENT_CONFIRMED": "WATCH",
@@ -181,31 +191,64 @@ class ContinuousAnalysis:
         self._sequence = 0
         self._last_processed = None
         self._config_version = digest([self.strategy, self.sessions])
+        # B02: commits are token-guarded so a strategy result computed in the
+        # background can never commit over a newer snapshot (no lost update).
+        self._state_lock = Lock()
+        self._token = 0
 
     @property
     def history(self):
         return tuple(json.loads(b) for b in self._history)
 
-    def update(self, candles, *, as_of_utc, connection="connected",
-               provisional=None, signed_snr=None, snr_instrument=None, analysis_at_utc=None,
-               publication_clock=None):
+    def update(self, candles, **kwargs):
         """Reject malformed inputs transactionally; use replay() for future-containing histories.
 
         signed_snr is an optional mapping of the six shared readings for this exact
         stream, computed externally and already filtered for receipt-time visibility.
         It is display-only; legacy scoring continues using its own unsigned metric.
+        strategy=False publishes a fresh context-first NO ANALYSIS snapshot without
+        running the legacy strategy; revises=<snapshot id> supersedes that
+        context-first snapshot at the identical cutoff with the full result.
         """
+        validated, commit = self.prepare(candles, **kwargs)
+        commit()
+        return validated
+
+    def last_snapshot(self):
+        with self._state_lock:
+            return json.loads(self._history[-1]) if self._history else None
+
+    def prepare(self, candles, *, as_of_utc, connection="connected",
+                provisional=None, signed_snr=None, snr_instrument=None, analysis_at_utc=None,
+                publication_clock=None, strategy=True, revises=None):
+        """Compute a validated snapshot against the current committed state without
+        mutating it. Returns (snapshot, commit); commit() raises ContractError
+        ("superseded") if any other snapshot was committed in between."""
+        with self._state_lock:
+            token, base_prefix, base_records = self._token, self._prefix, self._records
+            base_session, base_sequence = self._session, self._sequence
+            base_cutoff, base_processed = self._last_cutoff, self._last_processed
+            prior = json.loads(self._history[-1]) if self._history else None
         cutoff = utc(as_of_utc, "engine.as_of")
         published = utc(analysis_at_utc or as_of_utc, "engine.analysis_at")
         require(published >= cutoff, "engine", "publication before cutoff")
-        if self._last_cutoff is not None:
-            require(cutoff > self._last_cutoff, "engine", "cutoffs must strictly increase")
-            require(published >= utc(json.loads(self._history[-1])["analysis_at_utc"],"engine"),
+        if revises is not None:
+            # Only the immediately preceding context-first snapshot at the identical
+            # cutoff may be superseded; never an older or a full snapshot.
+            require(strategy and prior is not None and prior["snapshot_id"] == revises
+                    and is_context_first(prior) and cutoff == base_cutoff,
+                    "engine", "invalid context-first revision target")
+        if base_cutoff is not None:
+            if revises is None:
+                require(cutoff > base_cutoff, "engine", "cutoffs must strictly increase")
+            require(published >= utc(prior["analysis_at_utc"],"engine"),
                     "engine", "publication must not regress")
-        bars = [validate_candle(c, self.instrument, as_of_utc) for c in candles]
-        gaps = validate_candle_series(bars, self.instrument, "1m", as_of_utc)
+        # Series validation covers every per-candle check (B02: memoised by exact
+        # input digest); one detached copy replaces per-candle detached copies.
+        gaps = validate_candle_series(candles, self.instrument, "1m", as_of_utc)
+        bars = detached(list(candles))
         prefix = tuple(canonical_bytes(c) for c in bars)
-        require(prefix[:len(self._prefix)] == self._prefix, "engine", "completed history changed or truncated")
+        require(prefix[:len(base_prefix)] == base_prefix, "engine", "completed history changed or truncated")
         if provisional is not None:
             provisional = validate_candle(provisional, self.instrument, as_of_utc)
             require(provisional["timeframe"] == "1m" and not provisional["completed"],
@@ -230,8 +273,10 @@ class ContinuousAnalysis:
         local = cutoff.astimezone(ET)
         trading_day = (local.date() + timedelta(days=local.hour >= 18)).isoformat()
         session = "session:" + digest([identity(self.instrument), self.dataset_id, trading_day])[:24]
-        records = deepcopy(self._records) if session == self._session else {}
-        seq = self._sequence + 1 if session == self._session else 1
+        records = deepcopy(base_records) if session == base_session else {}
+        seq = base_sequence + 1 if session == base_session else 1
+        if revises is not None:
+            require(session == base_session, "engine", "revision must stay in its session")
         warnings = list(reasons)
         slots = {tf: {"structure": None, "snr": unavailable_snr(tf)} for tf in TIMEFRAMES}
         if signed_snr:
@@ -247,7 +292,8 @@ class ContinuousAnalysis:
                     reason=reasons[0] if reasons else None, warnings=list(reasons))
         state = dict(contract_type=CONTRACT_TYPE, schema_version=SCHEMA_VERSION,
                      snapshot_id=f"{session}:{seq}", session_id=session, sequence=seq,
-                     revision=0, supersedes_id=None, as_of_utc=cutoff.isoformat(),
+                     revision=prior["revision"]+1 if revises is not None else 0,
+                     supersedes_id=revises, as_of_utc=cutoff.isoformat(),
                      analysis_at_utc=published.isoformat(), session_et=dict(
                         timezone="America/New_York", timestamp=local.isoformat(),
                         trading_date=trading_day, phase=_phase(local,self.sessions)),
@@ -259,7 +305,11 @@ class ContinuousAnalysis:
                      setup_state="NO ANALYSIS", drawings=[], warnings=warnings, observations=[],
                      provenance=dict(analysis_origin=self.analysis_origin, strategy_version="legacy-adapter-v0.1",
                                      config_version=self._config_version, dataset_id=self.dataset_id))
-        if freshness == "fresh":
+        if freshness == "fresh" and not strategy:
+            # Independent SNR/context publication: the legacy strategy has not run.
+            # Strategy-only fields stay null and setup_state stays NO ANALYSIS.
+            warnings.append(CONTEXT_FIRST_WARNING)
+        if freshness == "fresh" and strategy:
             frame = _frame(bars)
             coverage = required_session_coverage(frame, self.sessions, as_of=cutoff)
             if coverage.missing_due:
@@ -301,7 +351,7 @@ class ContinuousAnalysis:
                     contract=self.instrument["contract_id"], strategy_config=self.strategy,
                     data_quality={"analysis_status":"pass"}, freshness={"status":"fresh"})
                 self._adapt(state, legacy, data, resampled, known, records,
-                            new_bar=(last["open_utc"] != self._last_processed))
+                            new_bar=(bars[-1]["open_utc"] != base_processed))
         # A stale/failed snapshot must not expose signed readings as current signals.
         if feed["freshness"] != "fresh":
             for tf in TIMEFRAMES:
@@ -312,13 +362,19 @@ class ContinuousAnalysis:
             require(actual >= published, 'engine', 'publication clock regressed')
             state['analysis_at_utc'] = actual.isoformat()
         validated = validate_snapshot(state)
-        # Commit all mutable state only after contract validation.
-        self._history.append(canonical_bytes(validated))
-        self._prefix, self._records, self._session = prefix, records, session
-        self._sequence, self._last_cutoff = seq, cutoff
-        if last is not None and feed["freshness"] == "fresh":
-            self._last_processed = last["open_utc"]
-        return validated
+        ran_strategy = strategy and bars and feed["freshness"] == "fresh"
+        def commit():
+            # Commit all mutable state only after contract validation, and only if
+            # nothing else committed since this computation captured its base.
+            with self._state_lock:
+                require(self._token == token, "engine", "superseded")
+                self._history.append(canonical_bytes(validated))
+                self._prefix, self._records, self._session = prefix, records, session
+                self._sequence, self._last_cutoff = seq, cutoff
+                if ran_strategy:
+                    self._last_processed = bars[-1]["open_utc"]
+                self._token += 1
+        return validated, commit
 
     def _adapt(self, wire, legacy, data, resampled, known, records, *, new_bar):
         warnings, observations = wire["warnings"], wire["observations"]

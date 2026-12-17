@@ -18,6 +18,13 @@ no publication lease is renewed):
   and instrument identity, higher sequence, non-decreasing cutoff);
 * the snapshot feed is connected and fresh.
 
+B02: a report completed by a context-first snapshot (independent signed SNR
+and observed context published before the full strategy finished) is labelled
+``report_scope="partial_independent_context"`` with
+``strategy_analysis="pending"``. It is never presented as a completed full
+analysis and stays non-actionable like every report. A later full-strategy
+revision does not change a completed report.
+
 Reports are informational, timestamped as-of results and are always
 non-actionable (``actionable`` is constant ``False``). They never carry a
 "current" market status: current status belongs only to the independent
@@ -35,10 +42,11 @@ from uuid import uuid4
 
 from src.live_contracts import (ContractError, identity, utc, validate_snapshot,
                                 validate_snapshot_sequence)
+from src.live_first_analysis import is_context_first
 
 DEFAULT_TIMEOUT_SECONDS = 30.0
 MAX_RESULTS = 50
-SCHEMA_VERSION = "1.1.0"
+SCHEMA_VERSION = "1.2.0"
 ENGINE_ORIGIN = "engine_recorded"
 
 
@@ -63,6 +71,13 @@ class PremarketRefresh:
         self._requests: "OrderedDict[str, dict[str, Any]]" = OrderedDict()
         self._baselines: dict[str, dict[str, Any] | None] = {}
         self._latest_id: str | None = None
+
+    def has_pending(self) -> bool:
+        """True while a manual request awaits a qualifying publication (B02:
+        the runtime then publishes independent context first)."""
+        with self._lock:
+            self._expire_locked()
+            return any(r["status"] == "pending" for r in self._requests.values())
 
     # -- requests -----------------------------------------------------------
     def request(self, publication_value: Mapping[str, Any] | None, *, trigger: str = "manual") -> tuple[dict[str, Any], bool]:
@@ -121,8 +136,14 @@ class PremarketRefresh:
         if baseline is not None:
             if snapshot["snapshot_id"] == baseline["snapshot_id"]:
                 return "no_new_snapshot"
+            # A full-strategy revision supersedes a context-first snapshot that
+            # need not be the baseline; its parent link was validated by the
+            # producer. Check stream continuity on the revision's own fields.
+            candidate = (dict(snapshot, revision=0, supersedes_id=None)
+                         if snapshot["revision"] and snapshot["supersedes_id"] != baseline["snapshot_id"]
+                         else snapshot)
             try:
-                validate_snapshot_sequence([baseline, snapshot])
+                validate_snapshot_sequence([baseline, candidate])
             except ContractError:
                 return "session_or_contract_changed"
         feed = snapshot["feed"]
@@ -135,6 +156,7 @@ class PremarketRefresh:
         gate = (value.get("display") or {}).get("analysis_gate") or {}
         instrument = snapshot["instrument"]
         requested = datetime.fromisoformat(record["requested_utc"])
+        partial = is_context_first(snapshot)
         record.update(
             status="completed", completed_utc=_iso(now), last_rejection=None,
             latency_ms=round((now - requested).total_seconds() * 1000),
@@ -147,6 +169,9 @@ class PremarketRefresh:
                               contract_name=instrument["contract_name"], rollover_id=instrument["rollover_id"]),
                 contract_identity=list(identity(instrument)),
                 readiness=dict(state=gate.get("state", "unknown"), not_ready=list(gate.get("not_ready", []))),
+                report_scope="partial_independent_context" if partial else "full_analysis",
+                strategy_analysis="pending" if partial else "completed",
+                setup_state=snapshot["setup_state"],
                 
             ),
         )
