@@ -217,3 +217,43 @@ faster (see section 6).
 - Browser figures from a hidden Browser pane are throttled; server-side latency
   is the authoritative refresh measurement. The dashboard now re-polls
   immediately when the tab becomes visible again.
+
+
+## 7. Independent B02 correction — B06 owner decisions supersede section 3
+
+Correction branch `fix/b02-independent-runtime-review` from PR48 exact
+`a8079838012f9390a58c854e969a1c6ded2aeb75`. No merge or actual transport/provider/chart use.
+
+- D06: a fresh canonical context-first rev0 may be produced even when a signed
+  SNR timeframe is unavailable; strategy fields remain null and setup NO ANALYSIS.
+  Context sidecar and exact matching identity/cutoff must be independently valid.
+  B06-A owns authentication and the narrow explicit Sync eligibility gate; there
+  is no plot permit in the runtime or in historical/premarket reports.
+- Original UTC server issued/expiry fields are exported beside the bundle;
+  monotonic and UTC expiration are both enforced by Publication. Same-cutoff
+  revisions inherit the original UTC deadline and original provider/completed
+  deadlines. The per-contract in-memory watermark accepts only newer completed
+  candle opens or preview receipts, not polling time, a disappearing preview,
+  or a later provider deadline alone. Repeated observations cannot reissue
+  expired or blocked publications. No transport protocol or nonce implementation.
+- A superseded worker exception cannot invalidate a newer publication; a
+  validated strategy-degraded revision cannot replace independent fresh rev0.
+- Calendar remains disabled and unwired. Correct both sides of a split bucket
+  and reject missing/future approval records; the approval date comparison is
+  UTC date only, not an activation timestamp. Exact owner authorization required.
+- Original SNR run 50017935558: attempt 1 job 154183704508 passed focused signed
+  SNR, remediation and contract/legacy steps; full suite cancelled near 15-minute
+  limit. Attempt 2 job 154194287689 failed after ~3 s, no steps; log returns
+  BlobNotFound, no artifacts. Exact failure cause is not established.
+  Journal 50017936053/storage 50017935844: Windows and pinned jobs passed,
+  Linux regression test steps report success but job conclusions cancelled.
+- Focused rational-number SNR oracle (all six frames), context/expiry/worker
+  tests, CAL regressions, and Windows fixture Git conversion controls added.
+  The raw-byte provenance guard is unchanged. A dedicated Windows fixture
+  regression and focused B02 job plus bounded full-suite timeout headroom and
+  synthetic JUnit artifacts provide exact-head evidence on subsequent CI.
+  No broad CI consolidation or C03 optimization.
+- No independent full local execution in this environment (private repo
+  reachable through connector only; local Git cannot resolve GitHub).
+  Hosted CI must be inspected at the exact corrected head. Do not accept B02
+  or unblock B06 integration until applicable checks and source review pass.

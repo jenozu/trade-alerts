@@ -251,3 +251,66 @@ def test_late_result_cannot_complete_a_pending_manual_refresh():
     got = refresh.get(r["request_id"], None)
     assert got["status"] != "completed"
     assert o.stats["strategy_withheld_expired"] == 1
+
+
+def test_warmup_context_is_canonical_and_independent_of_full_strategy():
+    from tests.test_contextual_runtime import short_source
+    src=short_source(); src.step()
+    pub=Publication(lease_seconds=600)
+    o=Orchestrator("synthetic", approved_gaps=src.gaps, publication=pub,
+                   background_strategy=True)
+    jobs=[]; o._submit=jobs.append
+    o.consume(src.view())
+    v=pub.get(); s=v["bundle"]["snapshot"]; ctx=v["display"]["contextual_levels"]
+    assert v["status"]==CONTEXT_FIRST_STATUS and s["feed"]["freshness"]=="fresh"
+    assert is_context_first(s) and s["revision"]==0 and not jobs
+    assert s["setup_state"]=="NO ANALYSIS" and not s["drawings"]
+    assert s["timeframes"]["4h"]["snr"]["availability"]!="available"
+    assert s["timeframes"]["1m"]["snr"]["availability"]=="available"
+    assert ctx["fresh"] and ctx["snapshot_id"]==s["snapshot_id"]
+    assert len([e for e in ctx["entries"] if e["category"]=="levels"])==8
+    assert all(e["drawing"]["status"]=="active" and e["drawing"]["scenario_id"] is None
+               for e in ctx["entries"])
+
+
+def test_expired_observation_cannot_be_reissued_by_poll_or_disconnect(monkeypatch):
+    from copy import deepcopy
+    from datetime import datetime, timedelta
+    import src.live_first_runtime as runtime_module
+    clock=[100.0]
+    monkeypatch.setattr(runtime_module,"monotonic",lambda:clock[0])
+    src,pub,o,jobs=captured_runtime(lease_seconds=20)
+    view=src.view(); o.consume(view)
+    first=pub.get()
+    assert first["bundle"] and len(jobs)==1
+    clock[0]=121.0
+    later=deepcopy(view)
+    later["as_of_utc"]=(datetime.fromisoformat(view["as_of_utc"])+timedelta(seconds=1)).isoformat()
+    o.consume(later)
+    assert pub.get()["bundle"] is None and len(jobs)==1 and pub.at==100.0
+    o.block("feed_unhealthy")
+    o.consume(later)
+    assert pub.get()["bundle"] is None and len(jobs)==1
+    src.step(); o.consume(src.view())
+    assert pub.get()["bundle"] and len(jobs)==2 and pub.at==121.0
+
+
+def test_revision_preserves_absolute_issued_and_expiry_fields():
+    src,pub,o,jobs=captured_runtime()
+    o.consume(src.view()); first=pub.get()
+    o._run_strategy(jobs[0]); full=pub.get()
+    assert full["bundle"]["snapshot"]["supersedes_id"]==first["bundle"]["snapshot"]["snapshot_id"]
+    assert full["publication_issued_utc"]==first["publication_issued_utc"]
+    assert full["publication_expires_utc"]==first["publication_expires_utc"]
+
+
+def test_superseded_strategy_exception_cannot_block_newer_context(monkeypatch):
+    src,pub,o,jobs=captured_runtime()
+    o.consume(src.view())
+    src.step(); o.consume(src.view())
+    newest=pub.get()["bundle"]["snapshot"]["snapshot_id"]
+    def fail(*args,**kwargs): raise RuntimeError("synthetic worker failure")
+    monkeypatch.setattr(o.engine,"prepare",fail)
+    o._run_strategy(jobs[0])
+    assert pub.get()["bundle"]["snapshot"]["snapshot_id"]==newest
+    assert not o.was_blocked

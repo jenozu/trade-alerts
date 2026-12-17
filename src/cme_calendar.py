@@ -194,9 +194,9 @@ def effective_bucket(timeframe, instant, closures):
         return None
     start, end = bounds
     for lo, hi in closures:
-        if lo < start < hi:  # an interruption cannot split the left edge
+        if start < hi <= instant:
             start = hi
-        if start < lo < end:
+        if instant < lo < end:
             end = lo
     return start, end
 
@@ -254,12 +254,23 @@ class ReviewedCalendar:
             raise CalendarError("unknown permission scope")
         if not self.enabled or self.unexplained_omission_allowance or self.atr_only_exception_enabled:
             return ()
+        if not isinstance(at,datetime) or at.tzinfo is None or at.utcoffset() is None:
+            return ()
+        # The approval date is a UTC calendar date (not an exact activation
+        # instant); no retroactive authorization before that date.
+        at=at.astimezone(UTC)
         supported = set(no_matching_intervals(self.evidence))
         future = {(datetime.fromisoformat(a), datetime.fromisoformat(b))
                   for k, (a, b) in CANDIDATES.items() if k in FUTURE_REVALIDATION_REQUIRED}
         granted = []
         for approval in self.approvals:
-            if approval.contract_id != contract_id or approval.scope != scope or at >= approval.valid_until:
+            if approval.contract_id != contract_id or approval.scope != scope:
+                continue
+            if (not isinstance(approval.approved_by,str) or not approval.approved_by.strip()
+                    or type(approval.approved_on) is not date or approval.approved_on>at.date()
+                    or not isinstance(approval.valid_until,datetime)
+                    or approval.valid_until.tzinfo is None or approval.valid_until.utcoffset() is None
+                    or at>=approval.valid_until):
                 continue
             for interval in approval.intervals:
                 if interval not in supported:

@@ -292,3 +292,23 @@ def test_cal12_expired_or_unverified_calendar_requires_fresh_reapproval():
     revalidated = ReviewedCalendar(enabled=True, approvals=(approval(scope="live", intervals=(iv("christmas"),),
                                                                      revalidated=True),))
     assert revalidated.permitted_closures("CON.F.US.MNQ.H27", "live", u("2026-12-17T00:00:00+00:00")) == (iv("christmas"),)
+
+
+def test_cal07_interruption_splits_nominal_bucket_on_both_sides():
+    start=u("2026-12-15T14:00:00+00:00")
+    lo=start+timedelta(minutes=15); hi=start+timedelta(minutes=30)
+    end=start+timedelta(hours=1)
+    assert effective_bucket("1h",lo-M,[(lo,hi)])==(start,lo)
+    assert effective_bucket("1h",lo,[(lo,hi)]) is None
+    assert effective_bucket("1h",hi,[(lo,hi)])==(hi,end)
+    data=rows(start,lo)+rows(hi,end)
+    bars=aggregate_clipped(data,"1h",[(lo,hi)],cutoff=end)
+    assert [b["minutes"] for b in bars]==[15,30]
+
+
+def test_cal12_missing_or_future_approval_cannot_authorize_closure():
+    at=u("2026-12-17T12:00:00+00:00")
+    for a in (approval(approved_by=""),approval(approved_on=date(2026,12,18)),
+              approval(valid_until=datetime(2027,3,1))):
+        gate=ReviewedCalendar(enabled=True,approvals=(a,))
+        assert gate.permitted_closures("CON.F.US.MNQ.H27","historical_seed",at)==()

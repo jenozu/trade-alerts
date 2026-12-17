@@ -199,3 +199,33 @@ def test_real_fixture_generator_all_six_frames():
         assert result["completed"] is True
         assert result["candle_utc"] == inputs[tf][-1]["open_utc"]
         assert validate_snr(result, cutoff) == result
+
+
+@pytest.mark.parametrize("tf", TIMEFRAMES)
+def test_variable_range_against_independent_exact_rational_oracle(tf):
+    """Nonconstant range, gaps in price, both signs, slope and change; no engine ATR helper."""
+    from fractions import Fraction
+    rows=bars(tf,n=24)
+    for i,row in enumerate(rows):
+        op=20000+((i*7)%23-i*2)/4
+        close=20000+((i*i)%33-i*3)/4
+        row.update(open=op,close=close,high=max(op,close)+(1+i%4)/4,
+                   low=min(op,close)-(1+i%3)/4)
+    q=lambda x: Fraction(str(x))
+    ranges=[]
+    for i,row in enumerate(rows):
+        h,l=q(row["high"]),q(row["low"])
+        ranges.append(h-l if i==0 else max(h-l,abs(h-q(rows[i-1]["close"])),
+                                           abs(l-q(rows[i-1]["close"]))))
+    atr=sum(ranges[:14])/14
+    expected=[]
+    for i in range(14,len(rows)):
+        atr=(13*atr+ranges[i])/14
+        expected.append((q(rows[i]["close"])-q(rows[i-14]["close"]))/atr)
+    actual=calc(rows,tf)["completed"]
+    assert actual["value"]==pytest.approx(float(expected[-1]),abs=1e-12)
+    assert actual["change"]==pytest.approx(float(expected[-1]-expected[-2]),abs=1e-12)
+    assert actual["slope"]==pytest.approx(float((expected[-1]-expected[-4])/3),abs=1e-12)
+    assert [x["value"] for x in actual["history"]]==pytest.approx([float(v) for v in expected],abs=1e-12)
+    direction="bullish" if expected[-1]>Fraction(5,4) else "bearish" if expected[-1]<-Fraction(5,4) else "neutral"
+    assert actual["direction"]==direction
