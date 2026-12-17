@@ -94,3 +94,20 @@ synthetic-output/
 *.db-wal
 *.db-shm
 writer.lock
+
+# A06 private browser state and audit files
+*.jks
+*.kdbx
+*.har
+*.netlog
+.ssh/
+id_rsa
+id_ed25519
+browser-profile/
+browser-profiles/
+chrome-profile/
+playwright/.auth/
+storage-state.json
+cookies.json
+private-audit/
+*-security-report.json

@@ -216,3 +216,31 @@ def test_pipeline_accepts_collector_parquet_without_reinterpreting_timezone(tmp_
     path = tmp_path / "snapshot.parquet"; frame.to_parquet(path, index=False)
     loaded = run_pipeline.stage_load(input_file=path, source="PROJECTX", symbol="MNQ", contract=None, source_timezone="UTC")
     assert str(loaded["timestamp"].dt.tz) == "UTC" and loaded.iloc[0]["source"] == "PROJECTX"
+
+
+def test_logging_redacts_nested_identifiers_and_unsafe_exception_text(tmp_path):
+    import logging
+    marker = "synthetic-sensitive-response-marker"
+    logger = configure_production_logger(tmp_path, component="a06-test")
+    log_event(logger, "safe-event", nested={"accountId": marker, "chat_id": marker, "cookie": marker}, message="Bearer " + marker)
+    try:
+        raise RuntimeError(marker)
+    except RuntimeError:
+        logger.exception("safe-exception")
+    for handler in logger.handlers:
+        handler.flush()
+    content = (tmp_path / "production.jsonl").read_text(encoding="utf-8")
+    assert marker not in content
+    first, second = [json.loads(line) for line in content.splitlines()]
+    assert first["details"]["nested"] == {"accountId": "[REDACTED]", "chat_id": "[REDACTED]", "cookie": "[REDACTED]"}
+    assert second["exception"] == "RuntimeError"
+
+
+def test_telegram_terminal_failure_does_not_chain_sensitive_url():
+    import traceback
+    marker = "synthetic-sensitive-response-marker"
+    def fail(*_args):
+        raise error.URLError(marker)
+    with pytest.raises(TelegramTransportError) as exc:
+        send_telegram_alert({}, token="dummy", chat_id="dummy", attempts=1, requester=fail)
+    assert marker not in "".join(traceback.format_exception(exc.type, exc.value, exc.tb))
