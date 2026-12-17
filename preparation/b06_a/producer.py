@@ -5,6 +5,7 @@ import hmac
 import json
 import re
 import secrets
+from collections import deque
 from copy import deepcopy
 from threading import RLock
 from cryptography.hazmat.primitives import hashes, serialization
@@ -67,7 +68,7 @@ def parse(raw):
     def bad(_):
         raise ValueError("NUMBER")
     value = json.loads(raw.decode("ascii"), object_pairs_hook=pairs, parse_constant=bad)
-    encoded(value)
+    require(raw == encoded(value), "NONCANONICAL_REQUEST")
     return value
 
 def digest(x):
@@ -108,7 +109,7 @@ def validate_projection(p, identity):
             (m["revision"] > 0 and matches(ID, m["supersedes_id"]) and m["supersedes_id"] != m["snapshot_id"]), "REVISION")
     require(p["status"] != "context_ready_analysis_pending" or m["revision"] == 0, "CONTEXT_REVISION")
     lines, states, unavailable, zones = (p[k] for k in ("lines", "states", "unavailable", "unsupported_zones"))
-    require(type(lines) is list and len(lines) <= 100 and type(states) is dict
+    require(type(lines) is list and 0 < len(lines) <= 100 and type(states) is dict
             and type(unavailable) is list and all(type(c) is str and c in CATS for c in unavailable)
             and len(set(unavailable)) == len(unavailable)
             and type(zones) is list and all(matches(ID, z) for z in zones)
@@ -177,6 +178,8 @@ class SyntheticProducer:
         self._auth = None
         self._auth_end = 0
         self._used = set()
+        self._admission = deque()
+        self._snapshot_ids = set()
         self._event, self._current, self._prior = 0, None, None
         self._reason = "unavailable"
         self._mono_end = 0
@@ -197,7 +200,9 @@ class SyntheticProducer:
     def pairing_offer(self):
         with self._lock:
             _, m = self._now()
-            require(self._secret is not None and m < self._pair_end, "PAIRING_CLOSED")
+            if m >= self._pair_end:
+                self._secret = None
+            require(self._secret is not None, "PAIRING_CLOSED")
             return dict(instance_id=self.instance_id, key_id=self.key_id, public_key=self.public_key,
                         audience=self._audience, server_nonce=self._challenge, purpose="b06-fixture-pair-v1")
 
@@ -258,7 +263,7 @@ class SyntheticProducer:
                                 "COMPLETED_RENEWAL")
                     issued, lease = now, now+self._lease
                     self._mono_end = mono+self._lease
-                require(old is None or m["snapshot_id"] != old["meta"]["snapshot_id"], "DUPLICATE_SNAPSHOT")
+                require(len(self._snapshot_ids) < 10000 and m["snapshot_id"] not in self._snapshot_ids, "DUPLICATE_OR_EXHAUSTED_SNAPSHOT_IDS")
                 expiry = min(lease, m["providerExpiresAt"], m["completedExpiresAt"])
                 require(now < expiry and mono < self._mono_end, "EXPIRED")
                 m.update(issuedAt=issued, serverLeaseExpiresAt=lease, originalExpiresAt=expiry)
@@ -267,6 +272,7 @@ class SyntheticProducer:
                          unavailable=p["unavailable"],unsupported_zones=p["unsupported_zones"])
                 m["digest"] = digest(q)  # immutable original payload; no response deadline/nonce
                 self._current = self._prior = deepcopy(q)
+                self._snapshot_ids.add(m["snapshot_id"])
                 self._event += 1
                 self._reason = "current"
             except (ValueError, KeyError, TypeError, OverflowError, RecursionError):
@@ -280,12 +286,19 @@ class SyntheticProducer:
                     and method == "POST" and path == "/b06/v1/projection"
                     and content_type == "application/json", "ENDPOINT")
             now, mono = self._now()
-            require(self._auth is not None and mono < self._auth_end and len(self._used) < 120, "AUTH_SESSION")
+            while self._admission and mono-self._admission[0] >= 1000:
+                self._admission.popleft()
+            require(len(self._admission) < 16, "RATE_LIMIT")
+            self._admission.append(mono)
+            if mono >= self._auth_end or len(self._used) >= 120:
+                self._auth = None
+            require(self._auth is not None, "AUTH_SESSION")
             req = parse(body)
             require(fields(req, "purpose instance_id audience nonce identity operation target auth"), "REQUEST_FIELDS")
             proof = req.pop("auth")
             require(req["purpose"] == "b06-fixture-request-v1" and req["instance_id"] == self.instance_id
-                    and req["audience"] == self._audience and req["identity"] == self._identity
+                    and req["audience"] == self._audience and fields(req["identity"], IDENTITY)
+                    and all(req["identity"][k] == self._identity[k] and type(req["identity"][k]) is type(self._identity[k]) for k in IDENTITY)
                     and matches(NONCE, req["nonce"]) and matches(HEX, proof)
                     and hmac.compare_digest(proof, mac(self._auth, req)), "REQUEST_AUTH")
             require(req["nonce"] not in self._used, "REPLAY")

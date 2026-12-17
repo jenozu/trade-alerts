@@ -21,6 +21,9 @@ Origin header, request length before parsing, reject redirects, preflight only
 configured origin/headers, impose unauthenticated rate limits and concurrent
 request limits. The model serializes calls, caps body at 64 KiB and accepts at
 most 120 authenticated nonces per ephemeral session; no eviction/replay window.
+It also admits at most 16 exact-endpoint attempts per rolling 1 s, including
+failed authentication, and at most 10,000 distinct committed snapshot IDs per
+instance. These are synthetic bounds, not production admission policy.
 Port 18765, 60 s pairing, 5 min session, 1 s response and 250 ms clock drift
 tolerance are synthetic design proposals, NOT approved deployment settings.
 20 s is the existing original server lease cap, never increased.
@@ -54,7 +57,8 @@ and independently inspected scope remain consumer responsibilities.
 Encoding: ASCII printable strings only, ASCII sorted keys, compact JSON,
 null/boolean, safe integers, exact quarter-point numbers (absolute <=1e6);
 integral float serialized as integer. Reject duplicate keys in request parser,
-nonfinite/unsupported numbers and excessive depth/size. This is a restricted
+nonfinite/unsupported numbers and excessive depth/size. Request bytes must
+exactly equal the canonical encoding; reject noncanonical numeric spellings. This is a restricted
 PR4 canonical subset, not a claim of general RFC 8785 implementation.
 Production consumer must reject duplicates on raw response, enforce same
 bounds, compare pinned SPKI and use WebCrypto equivalent; verify.mjs is an
@@ -72,7 +76,8 @@ it cannot prove the original bar coverage or stable drawing derivation.
 The readiness counts here are synthetic adapter inputs, not market evidence.
 No source relabeling; historical and informational B01/B03 reports cannot enter.
 Context rev0 can contain validated session pairs with structural unavailable;
-no strategy gate or entry actionable flag. Structural selection for full
+no strategy gate or entry actionable flag. An empty projection is noncurrent,
+not authority to remove existing lines. Structural selection for full
 fixture is assumed prevalidated by the adapter; unsupported zones remain IDs.
 Wire retains PR4 exact fields (no readiness member); detailed readiness summary
 would need an explicitly coordinated version change, not a silently extra field.
@@ -123,3 +128,17 @@ exact clock health and monotonic integration, request admission/rate limiting,
 consumer verification of signed noncurrent/permit and receipt clocks, full
 integrated B07 negative cases, browser WebCrypto, privacy/final-freeze and B08
 actual approvals. This checkpoint does not certify readiness or production security.
+
+## Local verification evidence
+2026-12-17: Python unittest standalone suite **15 passed**, including Node
+v22.16.0 verification of a fixed Python golden signature and a freshly signed
+Python envelope (tampered nonce/event rejected). Cryptography 46.0.4. No socket
+or provider access. Tested code blob hashes:
+- producer.py: 841e91073bb492ae2d5ecd9e57421ed8327f0cdb
+- test_protocol.py: 32a0f2364e873d23dbcc219e3b8ea535361608b6
+- verify.mjs: 1bc91f7b41420744dc211fc640a4a47bea651928
+- golden.json: 81206d1a60671432b1a18e36f27846bdb0fd6eb2
+Existing pytest.ini scopes default collection to tests/, so this standalone
+suite uses explicit unittest discovery. No hosted workflow changes; no full
+repository tests or browser/extension integration claimed. Exact-head CI not
+required for this preparation but must be completed at the integrated checkpoint.

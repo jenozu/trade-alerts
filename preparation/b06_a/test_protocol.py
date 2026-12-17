@@ -116,7 +116,7 @@ class Protocol(unittest.TestCase):
                       dict(content_type="text/plain")]:
             with self.subTest(patch=patch), self.assertRaisesRegex(ValueError,"ENDPOINT"):
                 self.handle(**patch)
-        for change in [dict(identity=dict(IDENTITY,contract="MNQU27")),dict(instance_id="wrong"),dict(audience="wrong")]:
+        for change in [dict(identity=dict(IDENTITY,contract="MNQU27")),dict(identity=dict(IDENTITY,metadata_verified=0)),dict(instance_id="wrong"),dict(audience="wrong")]:
             with self.assertRaisesRegex(ValueError,"REQUEST_AUTH"):
                 self.handle(self.request(**change))
         body=self.request()
@@ -156,9 +156,44 @@ class Protocol(unittest.TestCase):
             p.pair_fixture(client_nonce=t["client_nonce"],proof=mac(SECRET,t),independently_pinned_key_id="wrong")
         with self.assertRaisesRegex(ValueError,"PAIRING_CLOSED"):p.pairing_offer()
     def test_parser_and_numeric_subset(self):
-        for raw in [b'{"x":1,"x":2}',b'{"x":NaN}',b'{"x":1.1}',b'x'*65537]:
+        for raw in [b'{"x":1,"x":2}',b'{"x":NaN}',b'{"x":1.1}',b'{"x":1e0}',b'x'*65537]:
             with self.assertRaises(ValueError):parse(raw)
         self.assertEqual(canonical({"p":20005.0}), '{"p":20005}')
+    def test_rate_and_session_expiry(self):
+        for _ in range(16):
+            self.handle()
+        with self.assertRaisesRegex(ValueError,"RATE_LIMIT"):self.handle()
+        self.advance(1000)
+        self.assertTrue(self.handle()["context_current"])
+        self.advance(299000)
+        with self.assertRaisesRegex(ValueError,"AUTH_SESSION"):self.handle()
+    def test_monotonic_deadline_independent_of_wall(self):
+        self.advance(1)
+        p=fixture()
+        p["meta"].update(snapshot_id="snapshot:2",sequence=2,asOf=self.w,analysisAt=self.w,
+                         completedAt=self.w,providerObservedAt=self.w,providerExpiresAt=self.w+30000)
+        self.p.commit_fixture(p)
+        self.w+=19950
+        self.m+=20000
+        self.assertEqual(self.handle()["reason"],"expired")
+    def test_empty_projection_denied(self):
+        p=fixture()
+        p["lines"]=[]
+        p["states"]={}
+        p["unavailable"].append("prior-day")
+        p["readiness"]["prior-day"]=dict(status="unavailable",expected=0,observed=0,missing=0)
+        with self.assertRaisesRegex(ValueError,"CATEGORIES"):self.p.commit_fixture(p)
+        self.assertFalse(self.handle()["context_current"])
+    def test_pairing_expiry_and_wrong_target(self):
+        p=SyntheticProducer(identity=IDENTITY,audience=AUD,port=18765,wall=lambda:self.w,
+                            mono=lambda:self.m,fixture_secret=SECRET,pairing_ms=10)
+        self.advance(10)
+        with self.assertRaisesRegex(ValueError,"PAIRING_CLOSED"):p.pairing_offer()
+        e=self.handle()
+        bad=self.handle(self.request("currentness",dict(event=e["publication_event_seq"],
+                        snapshot_id=e["meta"]["snapshot_id"],digest="0"*64)))
+        self.assertEqual(bad["reason"],"superseded")
+        self.assertNotIn("payload",bad)
     def test_python_node_golden_and_actual_signature(self):
         g=json.loads((HERE/"golden.json").read_text())
         self.assertEqual(canonical(g["value"]),g["canonical"])
