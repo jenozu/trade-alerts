@@ -1,0 +1,253 @@
+"""B02: independent SNR/context publication before the full strategy.
+
+Synthetic source only. The full strategy runs on the orchestrator's worker; the
+runtime thread publishes a fresh canonical NO ANALYSIS context-first snapshot
+which the full result supersedes as a same-cutoff revision.
+"""
+import time
+
+import pytest
+
+from src.live_contracts import TIMEFRAMES, ContractError, validate_snapshot_sequence
+from src.live_first_analysis import CONTEXT_FIRST_WARNING, is_context_first
+from src.live_first_runtime import CONTEXT_FIRST_STATUS, Orchestrator, Publication
+from src.live_first_sources import Synthetic
+
+
+def wait_idle(o, timeout=600):
+    end = time.monotonic() + timeout
+    while o.strategy_busy():
+        assert time.monotonic() < end, "strategy worker did not finish"
+        time.sleep(0.05)
+
+
+def runtime(*, aligned=False, **kw):
+    """aligned=True starts on a minute boundary so the next step is preview-only."""
+    src = Synthetic(); src.step()
+    if aligned: src.step()
+    pub = Publication(lease_seconds=3600)  # long lease: these tests are not about expiry
+    o = Orchestrator("synthetic", approved_gaps=src.gaps, publication=pub, background_strategy=True, **kw)
+    return src, pub, o
+
+
+def step_until(src, predicate):
+    before = len(src.completed); src.step()
+    assert predicate(before, len(src.completed)), "unexpected synthetic step"
+
+
+def test_context_first_is_published_then_revised_by_full_strategy_at_same_cutoff():
+    src, pub, o = runtime()
+    started = time.perf_counter()
+    o.consume(src.view())
+    context_seconds = time.perf_counter() - started
+    a = pub.get()
+    s = a["bundle"]["snapshot"]
+    assert a["status"] == CONTEXT_FIRST_STATUS
+    assert a["display"]["analysis_stage"] == "context_first"
+    assert is_context_first(s) and CONTEXT_FIRST_WARNING in s["warnings"]
+    assert s["setup_state"] == "NO ANALYSIS" and s["preferred_scenario"] is None and s["drawings"] == []
+    assert s["feed"]["freshness"] == "fresh" and s["revision"] == 0
+    # All six signed SNR readings are available without the strategy.
+    assert all(s["timeframes"][tf]["snr"]["availability"] == "available" for tf in TIMEFRAMES)
+    assert a["display"]["contextual_levels"]["fresh"] is True
+    assert o.strategy_busy()  # the strategy is still computing when context is visible
+    print(f"context-first publication {context_seconds:.2f}s")
+
+    wait_idle(o)
+    b = pub.get()
+    f = b["bundle"]["snapshot"]
+    assert b["status"] == "ready" and b["display"]["analysis_stage"] == "full"
+    assert f["revision"] == 1 and f["supersedes_id"] == s["snapshot_id"]
+    assert f["as_of_utc"] == s["as_of_utc"] and f["sequence"] == s["sequence"] + 1
+    assert not is_context_first(f)
+    for tf in TIMEFRAMES:  # identical inputs: identical signed SNR in both stages
+        assert f["timeframes"][tf]["snr"] == s["timeframes"][tf]["snr"]
+    validate_snapshot_sequence(list(o.engine.history))
+    assert o.stats["context_first"] == 1 and o.stats["strategy_published"] == 1
+
+    # Only the context-first snapshot immediately preceding may be revised.
+    with pytest.raises(ContractError):
+        o.engine.prepare(src.view()["completed"], as_of_utc=f["as_of_utc"], revises=f["snapshot_id"])
+    o.close_worker()
+
+
+def test_full_result_never_overwrites_a_later_block():
+    src, pub, o = runtime()
+    o.consume(src.view())
+    assert o.strategy_busy()
+    o.block("feed_unhealthy")
+    wait_idle(o)
+    assert pub.get() == dict(mode="synthetic", status="feed_unhealthy", bundle=None)
+    assert o.stats["strategy_published"] == 0 and o.stats["strategy_superseded"] == 1
+    o.close_worker()
+
+
+def test_new_completed_bar_supersedes_running_strategy_without_mixing_cutoffs():
+    src, pub, o = runtime()
+    o.consume(src.view())
+    first = pub.get()["bundle"]["snapshot"]
+    step_until(src, lambda before, after: after > before)
+    o.consume(src.view())
+    second = pub.get()
+    assert second["status"] == CONTEXT_FIRST_STATUS  # new context did not wait for the strategy
+    a1 = second["bundle"]["snapshot"]
+    assert a1["as_of_utc"] > first["as_of_utc"]
+    wait_idle(o)
+    final = pub.get()["bundle"]["snapshot"]
+    assert final["supersedes_id"] == a1["snapshot_id"] and final["as_of_utc"] == a1["as_of_utc"]
+    assert o.stats["strategy_superseded"] >= 1 and o.stats["strategy_published"] == 1
+    validate_snapshot_sequence(list(o.engine.history))
+    o.close_worker()
+
+
+def test_preview_only_change_is_deferred_while_busy_and_never_renews_the_lease():
+    src, pub, o = runtime(aligned=True)
+    o.consume(src.view())
+    leased_at = pub.at
+    step_until(src, lambda before, after: after == before)
+    o.consume(src.view())
+    assert o.stats["skipped_busy"] == 1
+    assert pub.at == leased_at  # original lease retained, not renewed
+    assert pub.get()["status"] in (CONTEXT_FIRST_STATUS, "ready")
+    wait_idle(o)
+    o.close_worker()
+
+
+def test_pending_manual_refresh_gets_context_first_on_new_evidence():
+    wanted = [False]
+    src, pub, o = runtime(aligned=True, partial_requested=lambda: wanted[0])
+    o.consume(src.view()); wait_idle(o)
+    assert pub.get()["display"]["analysis_stage"] == "full"
+    step_until(src, lambda before, after: after == before)  # preview-only evidence
+    wanted[0] = True
+    o.consume(src.view())
+    assert pub.get()["status"] == CONTEXT_FIRST_STATUS
+    wait_idle(o)
+    assert pub.get()["display"]["analysis_stage"] == "full"
+    validate_snapshot_sequence(list(o.engine.history))
+    o.close_worker()
+
+
+def test_late_strategy_result_is_withheld_not_published(monkeypatch):
+    src, pub, o = runtime()
+    real = o._envelope
+    def expired(s, job, *, stage):
+        # Simulates an original receipt/completed deadline passing during the
+        # strategy computation (the live check in _envelope returns None).
+        return None if stage == "full" else real(s, job, stage=stage)
+    monkeypatch.setattr(o, "_envelope", expired)
+    o.consume(src.view())
+    partial = pub.get()
+    wait_idle(o)
+    assert o.stats["strategy_withheld_expired"] == 1 and o.stats["strategy_published"] == 0
+    assert pub.get()["bundle"]["snapshot"]["snapshot_id"] == partial["bundle"]["snapshot"]["snapshot_id"]
+    assert pub.at == pub.at and pub.get()["status"] == CONTEXT_FIRST_STATUS
+    o.close_worker()
+
+
+def test_inline_mode_is_unchanged():
+    src = Synthetic(); src.step(); pub = Publication(lease_seconds=3600)
+    o = Orchestrator("synthetic", approved_gaps=src.gaps, publication=pub)
+    o.consume(src.view())
+    v = pub.get()
+    assert v["status"] == "ready" and "analysis_stage" not in v["display"]
+    assert v["bundle"]["snapshot"]["revision"] == 0 and not o.strategy_busy()
+
+
+def test_repeated_refresh_requests_cannot_starve_the_full_analysis():
+    """A refresh may pre-empt the running strategy once; the strategy run that a
+    refresh started is never pre-empted by another refresh."""
+    wanted = [False]
+    src, pub, o = runtime(aligned=True, partial_requested=lambda: wanted[0])
+    o.consume(src.view()); wait_idle(o)
+    step_until(src, lambda before, after: after == before)   # preview-only evidence
+    wanted[0] = True                                           # refresh pending from here on
+    o.consume(src.view())
+    assert pub.get()["status"] == CONTEXT_FIRST_STATUS and o.strategy_busy()
+    assert not o.refresh_may_preempt()
+    # Another refresh with new preview-only evidence while that run is computing.
+    step_until(src, lambda before, after: after > before)    # minute closes: a new bar always preempts
+    src2_view = src.view()
+    wanted[0] = True
+    step_count = o.stats["skipped_busy"]
+    o.consume(src2_view)                                       # new bar: context-first, strategy restarts
+    assert o.stats["context_first"] == 3
+    assert not o.refresh_may_preempt()                         # restarted run inherits refresh origin
+    step_until(src, lambda before, after: after == before)
+    o.consume(src.view())                                      # preview-only + refresh: deferred
+    assert o.stats["skipped_busy"] == step_count + 1
+    wait_idle(o)
+    assert pub.get()["display"]["analysis_stage"] == "full" and pub.get()["status"] == "ready"
+    validate_snapshot_sequence(list(o.engine.history))
+    o.close_worker()
+
+
+def captured_runtime(lease_seconds=3600, **kw):
+    """Background-mode orchestrator whose jobs are captured, then run synchronously."""
+    src = Synthetic(); src.step()
+    pub = Publication(lease_seconds=lease_seconds)
+    o = Orchestrator("synthetic", approved_gaps=src.gaps, publication=pub, background_strategy=True, **kw)
+    jobs = []
+    o._submit = jobs.append
+    return src, pub, o, jobs
+
+
+def test_job_queued_before_a_newer_context_first_commit_is_superseded_not_a_failure():
+    src, pub, o, jobs = captured_runtime()
+    o.consume(src.view())
+    step_until(src, lambda before, after: after > before)
+    o.consume(src.view())                                   # newer context-first committed
+    newest = pub.get()["bundle"]["snapshot"]["snapshot_id"]
+    o._run_strategy(jobs[0])                                # stale revision target
+    assert o.stats["strategy_superseded"] == 1 and o.stats["strategy_failed"] == 0
+    assert not o.was_blocked and pub.get()["status"] == CONTEXT_FIRST_STATUS
+    assert pub.get()["bundle"]["snapshot"]["snapshot_id"] == newest
+    o._run_strategy(jobs[1])                                # current target still publishes
+    assert pub.get()["bundle"]["snapshot"]["supersedes_id"] == newest
+
+
+def test_result_finishing_after_the_original_lease_is_withheld_never_current():
+    """Coordinator finding on PR #48: a late full result must not be published as
+    current with a new lease."""
+    published = []
+    src, pub, o, jobs = captured_runtime(lease_seconds=0.2, on_publish=published.append)
+    o.consume(src.view())
+    partial = o.engine.last_snapshot()
+    before = len(published)
+    time.sleep(0.3)
+    assert pub.get()["status"] == "publication_expired"
+    o._run_strategy(jobs[0])
+    assert o.stats["strategy_withheld_expired"] == 1 and o.stats["strategy_published"] == 0
+    assert pub.get()["status"] == "publication_expired" and pub.get()["bundle"] is None
+    assert len(published) == before                         # refresh.tick never sees it
+    assert o.engine.last_snapshot()["snapshot_id"] == partial["snapshot_id"]   # not committed
+    assert not o.was_blocked
+
+
+def test_result_within_the_lease_carries_the_original_deadline_not_a_new_one():
+    src, pub, o, jobs = captured_runtime(lease_seconds=120)
+    o.consume(src.view())
+    partial_id, started = pub.current_lease()
+    o._run_strategy(jobs[0])
+    current_id, at = pub.current_lease()
+    v = pub.get()
+    assert v["status"] == "ready" and v["bundle"]["snapshot"]["supersedes_id"] == partial_id
+    assert at == started                                     # no renewal
+    pub.lease = 0.01 + (time.monotonic() - started)          # expires at the ORIGINAL start
+    time.sleep(0.05)
+    assert pub.get()["status"] == "publication_expired"
+
+
+def test_late_result_cannot_complete_a_pending_manual_refresh():
+    from src.premarket_refresh_service import PremarketRefresh
+    pending = [False]
+    src, pub, o, jobs = captured_runtime(lease_seconds=0.2, partial_requested=lambda: pending[0])
+    refresh = PremarketRefresh()
+    o.on_publish = refresh.tick
+    o.consume(src.view())
+    time.sleep(0.3)
+    r, _ = refresh.request(pub.get())
+    o._run_strategy(jobs[0])                                 # late: withheld
+    got = refresh.get(r["request_id"], None)
+    assert got["status"] != "completed"
+    assert o.stats["strategy_withheld_expired"] == 1
