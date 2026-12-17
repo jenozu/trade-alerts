@@ -310,7 +310,7 @@ class Orchestrator:
         self.run=uuid4().hex; self.epoch=0; self.failed=False; self.was_blocked=False
         self.last_preview=None; self.last_feed=None; self.last_error=None
         # Do not lose the observation watermark on disconnect or same-contract rewarm.
-        self.last_observation=None
+        self.observation_watermarks={}
         self.processed=0
         self.background=background_strategy
         self.partial_requested=partial_requested or (lambda: False)
@@ -393,6 +393,10 @@ class Orchestrator:
                     # Original receipt/completed deadlines passed while computing:
                     # never publish late, never extend; the partial expires on its own.
                     self.stats["strategy_withheld_expired"]+=1; return
+                if job["revises"] is not None and envelope["status"]!="ready":
+                    # A validated but strategy-degraded result cannot replace
+                    # independent fresh context. Keep rev0 on its original lease.
+                    self.stats["strategy_failed"]+=1; return
                 try:
                     commit()
                 except ContractError:
@@ -500,8 +504,17 @@ class Orchestrator:
             # A later poll cutoff or a new claimed provider deadline alone is not
             # new candle/trade evidence. An expired publication cannot be reissued
             # by polling the same completed prefix and preview.
-            observation_key=digest([inst, rows[-1] if rows else None, preview])
-            same_observation=observation_key==self.last_observation
+            observation_key=(source_namespace(inst),inst["contract_id"],inst["rollover_id"])
+            prior_completed,prior_preview=self.observation_watermarks.get(observation_key,(None,None))
+            completed_open=stamp(rows[-1]["open_utc"]) if rows else None
+            preview_receipt=stamp(preview["received_at_utc"]) if preview else None
+            # Removing an expired preview, revisiting an older preview, or
+            # extending a receipt deadline without new candle evidence cannot
+            # mint a fresh lease. A new completed bar or a later actual preview
+            # receipt is causal evidence; remember maxima across rewarm.
+            same_observation=(observation_key in self.observation_watermarks
+                and not (completed_open is not None and (prior_completed is None or completed_open>prior_completed))
+                and not (preview_receipt is not None and (prior_preview is None or preview_receipt>prior_preview)))
             # On recovery, retain immutable history but do not advance a stale
             # scenario through a discontinuity. Warm up a separate dataset.
             if same_observation and not diagnostic_only and self.was_blocked:
@@ -550,6 +563,12 @@ class Orchestrator:
                 # current envelope on its ORIGINAL lease (no renewal), process later.
                 self.stats["skipped_busy"]+=1
                 return
+            if not diagnostic_only:
+                # Consume the evidence before computation, including a result
+                # withheld because its original deadline passes during work.
+                self.observation_watermarks[observation_key]=(
+                    max(filter(None,(prior_completed,completed_open)),default=None),
+                    max(filter(None,(prior_preview,preview_receipt)),default=None))
             # Captured before the "updating" relabel below (B02 stage decision).
             prior_envelope=self.publication.get()
             with self.writer: self.publication.updating(self.mode)
@@ -635,7 +654,6 @@ class Orchestrator:
                         self._submit(dict(job,revises=s["snapshot_id"] if s is not None else None,refresh=refresh,
                             expect_current=current_id,lease_started=lease_started))
             self.prefix=list(rows); self.last_preview=deepcopy(preview)
-            if not diagnostic_only: self.last_observation=observation_key
             # A degraded diagnostic publication cannot carry a strategy thesis
             # into recovery. The ordinary recovery path resets the dataset.
             if diagnostic_only: self.was_blocked=True
