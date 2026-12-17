@@ -152,3 +152,31 @@ def test_inline_mode_is_unchanged():
     v = pub.get()
     assert v["status"] == "ready" and "analysis_stage" not in v["display"]
     assert v["bundle"]["snapshot"]["revision"] == 0 and not o.strategy_busy()
+
+
+def test_repeated_refresh_requests_cannot_starve_the_full_analysis():
+    """A refresh may pre-empt the running strategy once; the strategy run that a
+    refresh started is never pre-empted by another refresh."""
+    wanted = [False]
+    src, pub, o = runtime(aligned=True, partial_requested=lambda: wanted[0])
+    o.consume(src.view()); wait_idle(o)
+    step_until(src, lambda before, after: after == before)   # preview-only evidence
+    wanted[0] = True                                           # refresh pending from here on
+    o.consume(src.view())
+    assert pub.get()["status"] == CONTEXT_FIRST_STATUS and o.strategy_busy()
+    assert not o.refresh_may_preempt()
+    # Another refresh with new preview-only evidence while that run is computing.
+    step_until(src, lambda before, after: after > before)    # minute closes: a new bar always preempts
+    src2_view = src.view()
+    wanted[0] = True
+    step_count = o.stats["skipped_busy"]
+    o.consume(src2_view)                                       # new bar: context-first, strategy restarts
+    assert o.stats["context_first"] == 3
+    assert not o.refresh_may_preempt()                         # restarted run inherits refresh origin
+    step_until(src, lambda before, after: after == before)
+    o.consume(src.view())                                      # preview-only + refresh: deferred
+    assert o.stats["skipped_busy"] == step_count + 1
+    wait_idle(o)
+    assert pub.get()["display"]["analysis_stage"] == "full" and pub.get()["status"] == "ready"
+    validate_snapshot_sequence(list(o.engine.history))
+    o.close_worker()

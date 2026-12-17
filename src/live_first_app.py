@@ -94,8 +94,8 @@ def create_app(mode="synthetic", *, refresh_clock=None, refresh_timeout=30.0, su
             while not stop.is_set():
                 # A simulated clock only advances while the strategy worker is idle
                 # (bars arrive slower than analysis, as in live trading) or when a
-                # manual refresh asks for new evidence.
-                if mode!="live" and (not runtime.strategy_busy() or refresh.has_pending()): source.step()
+                # manual refresh asks for new evidence (at most once per strategy run).
+                if mode!="live" and (not runtime.strategy_busy() or (refresh.has_pending() and runtime.refresh_may_preempt())): source.step()
                 if feed_error: raise RuntimeError("feed_thread_failed")
                 with feed_lock:
                     manager=getattr(source,"manager",source)

@@ -289,7 +289,7 @@ class Orchestrator:
         self.writer=RLock()
         self.stats=dict(context_first=0,strategy_published=0,strategy_superseded=0,
                         strategy_withheld_expired=0,strategy_failed=0,skipped_busy=0)
-        self._jobs=Condition(Lock()); self._job=None; self._running=False
+        self._jobs=Condition(Lock()); self._job=None; self._running=None
         self._worker=None; self._closed=False
     def _set(self, value):
         with self.writer:
@@ -301,7 +301,15 @@ class Orchestrator:
     # -- B02 background strategy worker ----------------------------------------
     def strategy_busy(self):
         with self._jobs:
-            return self._running or self._job is not None
+            return self._running is not None or self._job is not None
+    def refresh_may_preempt(self):
+        """A pending manual refresh may supersede the running strategy only once:
+        never a strategy run that a refresh already started (full-analysis
+        liveness under repeated refresh requests)."""
+        with self._jobs:
+            return not any(j is not None and j.get("refresh") for j in (self._running, self._job))
+    def _refresh_preempts(self):
+        return self.partial_requested() and self.refresh_may_preempt()
     def _submit(self, job):
         with self._jobs:
             if self._worker is None:
@@ -314,11 +322,11 @@ class Orchestrator:
             with self._jobs:
                 while self._job is None and not self._closed: self._jobs.wait()
                 if self._closed: return
-                job,self._job=self._job,None; self._running=True
+                job,self._job=self._job,None; self._running=job
             try:
                 self._run_strategy(job)
             finally:
-                with self._jobs: self._running=False
+                with self._jobs: self._running=None
     def _run_strategy(self, job):
         engine,at,inst=job["engine"],job["at"],job["inst"]
         try:
@@ -476,7 +484,7 @@ class Orchestrator:
                         return
             new_bars=len(rows)>len(self.prefix) or not self.prefix
             if self.background and not diagnostic_only and not new_bars and self.strategy_busy() \
-                    and not self.partial_requested():
+                    and not self._refresh_preempts():
                 # Preview-only change while the strategy is computing: keep the
                 # current envelope on its ORIGINAL lease (no renewal), process later.
                 self.stats["skipped_busy"]+=1
@@ -525,7 +533,8 @@ class Orchestrator:
                 if deferred:
                     current_full=(prior_envelope.get("bundle") is not None and prior_envelope.get("status")=="ready"
                         and (prior_envelope.get("display") or {}).get("analysis_stage")=="full")
-                    context_first=new_bars or self.partial_requested() or not current_full
+                    refresh=self._refresh_preempts()
+                    context_first=new_bars or refresh or not current_full
                 with self.writer:
                     s=self.engine.update(part,as_of_utc=at.isoformat(),connection=connection,
                         provisional=p,signed_snr=snr['completed'],snr_instrument=inst,
@@ -554,7 +563,7 @@ class Orchestrator:
                     # Context-first snapshot is revised at the identical cutoff; a
                     # preview-only change computes a new full snapshot directly.
                     current=self.publication.get().get("bundle")
-                    self._submit(dict(job,revises=s["snapshot_id"] if s is not None else None,
+                    self._submit(dict(job,revises=s["snapshot_id"] if s is not None else None,refresh=refresh,
                         expect_current=current["snapshot"]["snapshot_id"] if current else None))
             self.prefix=list(rows); self.last_preview=deepcopy(preview)
             # A degraded diagnostic publication cannot carry a strategy thesis
