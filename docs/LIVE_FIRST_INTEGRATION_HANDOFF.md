@@ -32,7 +32,7 @@ Single owner worker initializes source, reads detached view, gates on feed healt
 | Item | Disposition |
 |---|---|
 | Exchange calendar | Verified live holiday/early close schedule and future gap refresh needed; unknown gaps fail closed. No automatic calendar provider. |
-| HTF chart boundaries | Legacy UTC full buckets; verify 4h/partial exchange-session bars with TradingView. |
+| HTF chart boundaries | Superseded: 4h buckets are CME session aligned (shortened 14:00–17:00 ET final bar, DST aware); 1m–1h UTC buckets are identical to session buckets. See [LIVE_FIRST_SNR_REMEDIATION.md](LIVE_FIRST_SNR_REMEDIATION.md). Partial live buckets remain excluded. |
 | Original SNR parity | Actual Pine output pending all six frames. SNR is descriptive only. |
 | Strategy | Preserve legacy planner/state, risk/TP filtering, countertrend/CHoCH semantics; target-zone ranking and other unresolved decisions remain in #26. No new rules. |
 | Recovery | Same-contract gap backfill uses new analysis dataset and no historical entry reconstruction. Historical corrections and capacity require explicit restart. No checkpoint recovery. |

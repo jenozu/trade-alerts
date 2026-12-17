@@ -4,21 +4,44 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from src.live_contracts import ContractError, TIMEFRAMES, validate_snr
+from src.live_contracts import ContractError, TIMEFRAMES, validate_snr, candle_close, session_bucket
 from src.signed_snr import calculate_signed_snr, build_multitimeframe_signed_snr
 from tests.fixtures.live_first.generate import candle, instrument, history, aggregate_complete
 
 START = datetime(2026, 12, 10, 0, tzinfo=timezone.utc)
+# 4h bars are CME session aligned: first bucket opens Mon 2026-12-07 18:00 ET.
+START_4H = datetime(2026, 12, 7, 23, tzinfo=timezone.utc)
+
+
+def opens(tf, n):
+    if tf != "4h":
+        return [START + timedelta(minutes=i * TIMEFRAMES[tf]) for i in range(n)]
+    out, t = [], START_4H
+    while len(out) < n:
+        out.append(t)
+        t = candle_close("4h", t)
+        if session_bucket("4h", t) is None:  # 17:00 ET close: next bucket at 18:00
+            t += timedelta(hours=1)
+    return out
 
 
 def bars(tf="1m", step=1, n=24):
-    return [candle(START + timedelta(minutes=i * TIMEFRAMES[tf]),
-                   80000 + i * step, 80000 + (i + 1) * step, tf)
-            for i in range(n)]
+    return [candle(t, 80000 + i * step, 80000 + (i + 1) * step, tf)
+            for i, t in enumerate(opens(tf, n))]
+
+
+def halts(rows):
+    """Known closures between 4h session bars: exactly the 17:00-18:00 ET halt."""
+    return [(a["close_utc"], b["open_utc"]) for a, b in zip(rows, rows[1:])
+            if a["close_utc"] != b["open_utc"]
+            and datetime.fromisoformat(b["open_utc"]) - datetime.fromisoformat(a["close_utc"]) == timedelta(hours=1)
+            and session_bucket("4h", datetime.fromisoformat(a["close_utc"])) is None]
 
 
 def calc(rows, tf="1m", **kw):
     cutoff = kw.pop("as_of_utc", rows[-1]["received_at_utc"] if rows else START.isoformat())
+    if tf == "4h" and "known_closed_gaps" not in kw:
+        kw["known_closed_gaps"] = halts(rows)
     return calculate_signed_snr(rows, instrument=instrument(), timeframe=tf,
                                 as_of_utc=cutoff, **kw)
 
@@ -145,14 +168,18 @@ def test_invalid_inputs(kind):
 def test_alignment_and_history_limit():
     inputs = {tf: bars(tf, step=-1) for tf in TIMEFRAMES}
     cutoff = inputs["4h"][-1]["close_utc"]
-    r = build_multitimeframe_signed_snr(inputs, instrument=instrument(), as_of_utc=cutoff, history_limit=2)
+    gaps = {"4h": halts(inputs["4h"])}
+    r = build_multitimeframe_signed_snr(inputs, instrument=instrument(), as_of_utc=cutoff, history_limit=2,
+                                        known_closed_gaps_by_timeframe=gaps)
     assert r["alignment"] == r["ltf_alignment"] == r["htf_alignment"] == "aligned_bearish"
     assert all(len(x["history"]) == 2 for x in r["completed"].values())
     inputs["1m"] = bars(step=1)
-    r = build_multitimeframe_signed_snr(inputs, instrument=instrument(), as_of_utc=cutoff)
+    r = build_multitimeframe_signed_snr(inputs, instrument=instrument(), as_of_utc=cutoff,
+                                        known_closed_gaps_by_timeframe=gaps)
     assert r["alignment"] == "mixed" and r["htf_alignment"] == "aligned_bearish"
     del inputs["1m"]
-    r = build_multitimeframe_signed_snr(inputs, instrument=instrument(), as_of_utc=cutoff)
+    r = build_multitimeframe_signed_snr(inputs, instrument=instrument(), as_of_utc=cutoff,
+                                        known_closed_gaps_by_timeframe=gaps)
     assert r["alignment"] == "partial_bearish" and r["completed"]["1m"]["value"] is None
 
 
