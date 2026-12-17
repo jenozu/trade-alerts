@@ -70,3 +70,23 @@ def test_partial_snapshot_from_another_session_is_still_rejected():
     svc.tick(pub(other))
     rec = svc.get(r["request_id"], None)
     assert rec["status"] == "pending" and rec["last_rejection"] == "session_or_contract_changed"
+
+
+def test_baseline_that_is_a_full_revision_accepts_the_next_snapshots():
+    """Found by the B02 refresh benchmark: a revision baseline's own parent is never
+    in the two-item continuity window and must not reject valid successors."""
+    clock, svc = setup()
+    a = partial(2, T0 - timedelta(seconds=5))
+    full = revision_of(a, 3, T0 - timedelta(seconds=1))
+    r, _ = svc.request(pub(full))
+    clock.advance(2)
+    svc.tick(pub(partial(4, clock()), status="context_ready_analysis_pending"))
+    assert svc.get(r["request_id"], None)["status"] == "completed"
+    clock2, svc2 = setup()
+    r2, _ = svc2.request(pub(full))
+    clock2.advance(2)
+    a5 = partial(5, clock2())
+    clock2.advance(3)
+    svc2.tick(pub(revision_of(a5, 6, clock2())))
+    done = svc2.get(r2["request_id"], None)
+    assert done["status"] == "completed" and done["result"]["report_scope"] == "full_analysis"

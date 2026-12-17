@@ -136,14 +136,17 @@ class PremarketRefresh:
         if baseline is not None:
             if snapshot["snapshot_id"] == baseline["snapshot_id"]:
                 return "no_new_snapshot"
-            # A full-strategy revision supersedes a context-first snapshot that
-            # need not be the baseline; its parent link was validated by the
-            # producer. Check stream continuity on the revision's own fields.
+            # B02: either snapshot may be a same-cutoff revision whose parent is
+            # not in this two-item window (the producer validated that link).
+            # Check stream continuity (session, trading date, contract, higher
+            # sequence, monotonic cutoff/analysis time) on their own fields; a
+            # candidate that revises the baseline keeps its full parent check.
+            first = dict(baseline, revision=0, supersedes_id=None) if baseline["revision"] else baseline
             candidate = (dict(snapshot, revision=0, supersedes_id=None)
                          if snapshot["revision"] and snapshot["supersedes_id"] != baseline["snapshot_id"]
                          else snapshot)
             try:
-                validate_snapshot_sequence([baseline, candidate])
+                validate_snapshot_sequence([first, candidate])
             except ContractError:
                 return "session_or_contract_changed"
         feed = snapshot["feed"]

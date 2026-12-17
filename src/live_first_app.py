@@ -84,6 +84,7 @@ def create_app(mode="synthetic", *, refresh_clock=None, refresh_timeout=30.0, su
             # published first. Refresh completion is evaluated on every publication.
             runtime=Orchestrator(mode,approved_gaps=source.gaps if mode!="live" else gaps,publication=publication,recorder=recorder,
                 background_strategy=True,partial_requested=refresh.has_pending,on_publish=refresh.tick)
+            live_source["runtime"]=runtime
             if mode=="live":
                 # The live hub delivers ~10 events/s and step() handles one event,
                 # so a once-per-second step() fell further behind every second and
@@ -178,6 +179,10 @@ def create_app(mode="synthetic", *, refresh_clock=None, refresh_timeout=30.0, su
         v=publication.get()
         w=getattr(app.state,"workspace",None)
         out={"mode":mode,"status":v["status"],"read_only":True,"persistent_recording":bool(w and w.recording_status=="enabled"),"recording_status":w.recording_status if w else ("unavailable" if record_synthetic else "disabled")}
+        runtime=live_source.get("runtime")
+        if runtime is not None:
+            # B02 stage outcome counts only (no prices, snapshots or errors).
+            out["runtime_stats"]=dict(runtime.stats,epoch=runtime.epoch,last_rejection=runtime.last_error.split(":")[0][:80] if runtime.last_error and mode!="live" else None)
         manager=live_source.get("manager")
         if manager is not None:
             # Counts and states only: no prices, payloads, tokens or provider errors.
