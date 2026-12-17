@@ -39,7 +39,17 @@ def create_app(mode="synthetic", *, refresh_clock=None, refresh_timeout=30.0, su
         if lo>=hi or lo.second or hi.second or lo.microsecond or hi.microsecond: raise ValueError("invalid closure interval")
         normalized.append((lo.isoformat(),hi.isoformat()))
     gaps=tuple(normalized)
-    publication=Publication(); refresh=PremarketRefresh(clock=refresh_clock,timeout_seconds=refresh_timeout); stop=Event(); feed_lock=Lock(); feed_error=[]; live_source={}
+    def live_current(value):
+        """Live bundles stay visible only within the provider receipt deadline
+        and completed-bar age bound (shared by /api/state and B01 refresh)."""
+        bundle=value.get("bundle")
+        if mode!="live" or not bundle: return True
+        s=bundle["snapshot"]; c=s["last_completed_candle"]
+        deadline=value.get("provider_expires_utc")
+        return not (deadline is None or datetime.now(timezone.utc)>=datetime.fromisoformat(deadline) or c is None or (datetime.now(timezone.utc)-datetime.fromisoformat(c["close_utc"])).total_seconds()>s["feed"]["max_completed_age_seconds"])
+    def visible(value):
+        return value if live_current(value) else dict(mode=mode,status="completed_bar_expired",bundle=None)
+    publication=Publication(); refresh=PremarketRefresh(clock=refresh_clock,timeout_seconds=refresh_timeout,is_current=live_current,expected_origin="engine_recorded" if mode=="live" else "engine_reconstructed"); stop=Event(); feed_lock=Lock(); feed_error=[]; live_source={}
     def pump(source):
         try:
             while not stop.is_set():
@@ -139,27 +149,23 @@ def create_app(mode="synthetic", *, refresh_clock=None, refresh_timeout=30.0, su
     def state():
         value=publication.get()
         value.setdefault("mode",mode)
-        bundle=value.get("bundle")
-        if mode=="live" and bundle:
-            s=bundle["snapshot"]; c=s["last_completed_candle"]
-            deadline=value.get("provider_expires_utc")
-            if deadline is None or datetime.now(timezone.utc)>=datetime.fromisoformat(deadline) or c is None or (datetime.now(timezone.utc)-datetime.fromisoformat(c["close_utc"])).total_seconds()>s["feed"]["max_completed_age_seconds"]:
-                value=dict(mode=mode,status="completed_bar_expired",bundle=None)
+        value=visible(value)
         return JSONResponse(value,headers={"Cache-Control":"no-store"})
     @app.post("/api/premarket/refresh")
     async def premarket_refresh(request: Request):
         # Simple cross-site form posts cannot set a JSON content type.
         if request.headers.get("content-type","").split(";")[0].strip()!="application/json":
             return JSONResponse({"error":"application/json required"},status_code=415)
-        return JSONResponse(refresh.request(publication.get()),status_code=202,headers={"Cache-Control":"no-store"})
+        record,created=refresh.request(visible(publication.get()))
+        return JSONResponse(record,status_code=202 if created else 200,headers={"Cache-Control":"no-store"})
     @app.get("/api/premarket/refresh/{request_id}")
     def premarket_refresh_status(request_id: str):
-        record=refresh.get(request_id)
+        record=refresh.get(request_id,visible(publication.get()))
         if record is None: return JSONResponse({"error":"unknown request"},status_code=404)
         return JSONResponse(record,headers={"Cache-Control":"no-store"})
     @app.get("/api/premarket")
     def premarket_summary():
-        return JSONResponse(refresh.summary(),headers={"Cache-Control":"no-store"})
+        return JSONResponse(refresh.summary(visible(publication.get())),headers={"Cache-Control":"no-store"})
     @app.get("/api/health")
     def health():
         v=publication.get()
