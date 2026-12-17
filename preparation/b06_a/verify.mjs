@@ -1,5 +1,5 @@
 // Standalone wire verifier for synthetic interoperability, NOT extension code.
-import {createPublicKey, verify} from 'node:crypto';
+import {createHash, createHmac, createPublicKey, verify} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 function canonical(v,depth=0){
@@ -27,4 +27,28 @@ if(process.argv.includes('--stdin')){
   assert(!verifyValue({...value,request_nonce:value.request_nonce+'x'},signature,public_key));
   assert(!verifyValue({...value,publication_event_seq:value.publication_event_seq+1},signature,public_key));
 }
+// Contract v2 golden vectors produced by make_vectors.py (synthetic test key).
+const v=JSON.parse(readFileSync(new URL('./contract_vectors.json',import.meta.url),'utf8'));
+const spki=v.pairing.offer.public_key,secret=Buffer.from(v.pairing.secret_hex,'hex');
+const mac=(key,x)=>createHmac('sha256',key).update(canonical(x),'ascii').digest('hex');
+assert.equal(createHash('sha256').update(Buffer.from(spki,'base64')).digest('hex'),v.pairing.offer.key_id);
+const transcript={...v.pairing.offer,client_nonce:v.pairing.client_nonce};
+assert.equal(mac(secret,transcript),v.pairing.proof);
+const {signature:pairSig,...echo}=v.pairing.signed_transcript;
+assert.equal(canonical(echo),canonical(transcript));
+assert(verifyValue(echo,pairSig,spki));
+const authKey=Buffer.from(mac(secret,{...transcript,purpose:'b06-fixture-request-key-v1'}),'hex');
+for(const {wire} of v.requests){
+  const {auth,...body}=JSON.parse(wire);
+  assert.equal(canonical(JSON.parse(wire)),wire);
+  assert.equal(mac(authKey,body),auth);
+}
+for(const {value:env} of v.envelopes){
+  const {signature,...value}=env;
+  assert.equal(env.schema_version,2);
+  assert(verifyValue(value,signature,spki));
+  assert(!verifyValue({...value,publication_event_seq:value.publication_event_seq+1},signature,spki));
+  if(env.context_current)assert.equal(env.payload.expiresAt,env.meta.originalExpiresAt);
+}
+assert.deepEqual(Object.keys(v.error.value).sort(),['error','purpose','schema_version']);
 console.log('B06-A synthetic wire verification passed');

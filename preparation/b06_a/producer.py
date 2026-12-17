@@ -1,4 +1,4 @@
-"""Standalone synthetic B06-A protocol. No socket, HTTP server, runtime imports or persistence."""
+"""Standalone synthetic B06-A protocol, contract v2 (CONTRACT.md). No socket, HTTP server, runtime imports or persistence."""
 import base64
 import hashlib
 import hmac
@@ -13,6 +13,13 @@ from cryptography.hazmat.primitives.asymmetric import ec, utils
 
 MAX_INT = 2**53-1
 MAX_BYTES = 65536
+SCHEMA = 2
+# Admission. Projection issuance and unauthenticated attempts keep the small bounds. An
+# authenticated currentness recheck is needed once per chart mutation (at most 100 creates or
+# 200 updates plus 100 removals in one Sync), so it has its own bound.
+PROJECTIONS_PER_SECOND, PROJECTIONS_PER_SESSION = 16, 120
+CURRENTNESS_PER_SECOND, NONCES_PER_SESSION = 320, 4096
+CODE = re.compile(r"[A-Z_]{1,40}", re.ASCII)
 CATS = {"prior-day", "london", "overnight", "premarket", "support", "resistance", "liquidity"}
 PAIRS = {"prior-day": ("pdh", "pdl"), "london": ("london_high", "london_low"),
          "overnight": ("overnight_high", "overnight_low"), "premarket": ("pmh", "pml")}
@@ -67,7 +74,14 @@ def parse(raw):
         return d
     def bad(_):
         raise ValueError("NUMBER")
-    value = json.loads(raw.decode("ascii"), object_pairs_hook=pairs, parse_constant=bad)
+    try:
+        value = json.loads(raw.decode("ascii"), object_pairs_hook=pairs, parse_constant=bad)
+    except RecursionError:
+        raise ValueError("MALFORMED_REQUEST") from None
+    except ValueError as error:
+        if CODE.fullmatch(str(error)):
+            raise
+        raise ValueError("MALFORMED_REQUEST") from None
     require(raw == encoded(value), "NONCANONICAL_REQUEST")
     return value
 
@@ -179,6 +193,8 @@ class SyntheticProducer:
         self._auth_end = 0
         self._used = set()
         self._admission = deque()
+        self._rechecks = deque()
+        self._projections = 0
         self._snapshot_ids = set()
         self._event, self._current, self._prior = 0, None, None
         self._reason = "unavailable"
@@ -230,8 +246,12 @@ class SyntheticProducer:
                 self._event += 1
             self._current, self._reason = None, reason
 
-    def commit_fixture(self, projection):
-        """Atomic fixture commit; invalid input withholds previous current state."""
+    def commit_fixture(self, projection, original=None):
+        """Atomic fixture commit; invalid input withholds previous current state.
+
+        original, for a new cutoff only, is the lease the publication already has
+        (issuedAt, serverLeaseExpiresAt, monotonicDeadline). It is never extended.
+        """
         with self._lock:
             try:
                 p = deepcopy(projection)
@@ -241,6 +261,7 @@ class SyntheticProducer:
                 old = self._prior
                 require(m["analysisAt"] <= now, "FUTURE")
                 if m["revision"]:
+                    require(original is None, "ORIGINAL_LEASE")
                     require(old is not None and self._current is not None and
                             m["supersedes_id"] == old["meta"]["snapshot_id"] and
                             m["revision"] == old["meta"]["revision"]+1 and
@@ -261,14 +282,24 @@ class SyntheticProducer:
                                 "PROVIDER_RENEWAL")
                         require(m["completedAt"] != o["completedAt"] or m["completedExpiresAt"] == o["completedExpiresAt"],
                                 "COMPLETED_RENEWAL")
-                    issued, lease = now, now+self._lease
-                    self._mono_end = mono+self._lease
+                    if original is None:
+                        issued, lease, mono_end = now, now+self._lease, mono+self._lease
+                    else:
+                        require(fields(original, "issuedAt serverLeaseExpiresAt monotonicDeadline")
+                                and all(integer(v) for v in original.values()), "ORIGINAL_LEASE")
+                        issued, lease, mono_end = (original[k] for k in
+                                                   ("issuedAt", "serverLeaseExpiresAt", "monotonicDeadline"))
+                        require(m["analysisAt"] <= issued <= now and 0 < lease-issued <= self._lease
+                                and mono_end-mono <= min(self._lease, lease-now+250), "ORIGINAL_LEASE")
+                    self._mono_end = mono_end
                 require(len(self._snapshot_ids) < 10000 and m["snapshot_id"] not in self._snapshot_ids, "DUPLICATE_OR_EXHAUSTED_SNAPSHOT_IDS")
                 expiry = min(lease, m["providerExpiresAt"], m["completedExpiresAt"])
                 require(now < expiry and mono < self._mono_end, "EXPIRED")
-                m.update(issuedAt=issued, serverLeaseExpiresAt=lease, originalExpiresAt=expiry)
+                m.update(issuedAt=issued, publishedAt=now, serverLeaseExpiresAt=lease, originalExpiresAt=expiry)
+                readiness = ("full_analysis_ready" if p["status"] == "ready"
+                             else "context_ready_analysis_pending")
                 q = dict(meta=m, payload=dict(version=1,source="synthetic",contract=m["contract"],
-                         issuedAt=issued,expiresAt=expiry,lines=p["lines"]), states=p["states"],
+                         issuedAt=issued,expiresAt=expiry,lines=p["lines"]), readiness=readiness, states=p["states"],
                          unavailable=p["unavailable"],unsupported_zones=p["unsupported_zones"])
                 m["digest"] = digest(q)  # immutable original payload; no response deadline/nonce
                 self._current = self._prior = deepcopy(q)
@@ -279,6 +310,15 @@ class SyntheticProducer:
                 self.invalidate("blocked")
                 raise
 
+    def respond_fixture(self, **request):
+        """handle_fixture with refusals in the pinned unsigned error form."""
+        try:
+            return self.handle_fixture(**request)
+        except ValueError as error:
+            code = str(error)
+            return dict(schema_version=SCHEMA, purpose="projection_error",
+                        error=code if CODE.fullmatch(code) else "MALFORMED_REQUEST")
+
     def handle_fixture(self, *, peer, host, origin, method, path, content_type, body):
         """Mock endpoint dispatch. Metadata supplied by harness, not real HTTP."""
         with self._lock:
@@ -286,11 +326,12 @@ class SyntheticProducer:
                     and method == "POST" and path == "/b06/v1/projection"
                     and content_type == "application/json", "ENDPOINT")
             now, mono = self._now()
-            while self._admission and mono-self._admission[0] >= 1000:
-                self._admission.popleft()
-            require(len(self._admission) < 16, "RATE_LIMIT")
+            for window in (self._admission, self._rechecks):
+                while window and mono-window[0] >= 1000:
+                    window.popleft()
+            require(len(self._admission) < PROJECTIONS_PER_SECOND, "RATE_LIMIT")
             self._admission.append(mono)
-            if mono >= self._auth_end or len(self._used) >= 120:
+            if mono >= self._auth_end or len(self._used) >= NONCES_PER_SESSION:
                 self._auth = None
             require(self._auth is not None, "AUTH_SESSION")
             req = parse(body)
@@ -307,6 +348,13 @@ class SyntheticProducer:
             require((op == "projection" and target is None) or
                     (op == "currentness" and fields(target, "event snapshot_id digest")
                      and integer(target["event"]) and matches(ID,target["snapshot_id"]) and matches(HEX,target["digest"])), "OPERATION")
+            if op == "currentness":
+                self._admission.pop()  # authenticated: counted in its own window
+                require(len(self._rechecks) < CURRENTNESS_PER_SECOND, "RATE_LIMIT")
+                self._rechecks.append(mono)
+            else:
+                require(self._projections < PROJECTIONS_PER_SESSION, "AUTH_SESSION")
+                self._projections += 1
             if self._current and (now >= self._current["meta"]["originalExpiresAt"] or mono >= self._mono_end):
                 self.invalidate("expired")
             if self._event == 0:
@@ -317,12 +365,11 @@ class SyntheticProducer:
                     event=self._event,snapshot_id=q["meta"]["snapshot_id"],digest=q["meta"]["digest"]):
                 q, reason = None, "superseded"
             end = min(now+self._response, q["meta"]["originalExpiresAt"]) if q else now+self._response
-            env = dict(schema_version=1,purpose="current_contextual_projection",issuer="synthetic-assistant",
+            env = dict(schema_version=SCHEMA,purpose="current_contextual_projection",issuer="synthetic-assistant",
                        key_id=self.key_id,instance_id=self.instance_id,audience=self._audience,
                        publication_event_seq=self._event,request_nonce=req["nonce"],context_current=q is not None,
                        reason=reason,response=dict(at=now,expiresAt=end))
             if q:
-                env.update(deepcopy(q))
-                env["payload"]["expiresAt"] = end
+                env.update(deepcopy(q))  # payload.expiresAt stays the original bound
             env["signature"] = signature(self._key,env)
             return env

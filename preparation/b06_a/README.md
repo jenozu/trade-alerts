@@ -6,6 +6,12 @@ accepted B01 head 43d30e93ed7c4ce343d507702d17c4b67d69317a is a review base only
 The corrected B02 checkpoint must be explicitly pinned by the coordinator before
 any runtime adapter is written. This directory can be cherry-picked after review.
 
+## Contract version 2
+
+[CONTRACT.md](CONTRACT.md) is the current wire contract and overrides the version 1 descriptions
+below (envelope fields, payload expiry, admission bounds, the PR4 revision blocker). Golden
+vectors: `python preparation/b06_a/make_vectors.py`.
+
 ## Source pins
 - [Approved B06 owner handoff](https://github.com/jenozu/trade-brain/blob/main/70-Project-State/B06%20Owner%20Design%20Decisions%20and%20Implementation%20Handoff.md), blob b903a8aa128c7b52e0d7fc2708d8157ebd0cdb06.
 - [Original preparation PR6](https://github.com/jenozu/trade-brain/pull/6) 3e373e85d9869bc6c032e121ae9c5cabdd8619d7.
@@ -129,7 +135,7 @@ consumer verification of signed noncurrent/permit and receipt clocks, full
 integrated B07 negative cases, browser WebCrypto, privacy/final-freeze and B08
 actual approvals. This checkpoint does not certify readiness or production security.
 
-## Local verification evidence
+## Local verification evidence (version 1)
 2026-12-17: Python unittest standalone suite **15 passed**, including Node
 v22.16.0 verification of a fixed Python golden signature and a freshly signed
 Python envelope (tampered nonce/event rejected). Cryptography 46.0.4. No socket
