@@ -26,7 +26,9 @@ test('full: exact contract, six signed rows, eight level slots, contextual evide
   await expect(p.getByTestId('b03-level-pmh')).toContainText('developing');
   await expect(p.getByTestId('b03-level-london_high')).toContainText('missing_completed_minutes');
   await expect(p.getByTestId('b03-significant')).toContainText('invalidated');
-  await expect(p.getByTestId('b03-significant')).toContainText('Evaluated selection — none');
+  // The fixture's producer publishes no liquidity entry and no evaluated marker.
+  await expect(p.getByTestId('b03-significant')).toContainText('selection_evaluation_not_reported');
+  await expect(p.getByTestId('b03-significant')).not.toContainText('Evaluated selection — none');
   const sc=p.getByTestId('b03-scenarios');
   await expect(sc).toContainText('continuation');await expect(sc).toContainText('reversal');
   await expect(sc).toContainText('Distinct subsequent micro BOS');await expect(sc).toContainText('Qualifying MSS');
@@ -73,4 +75,13 @@ test('narrow viewport avoids page overflow and no network beyond fixture and loc
   await expect(p.getByTestId('b03-scenarios')).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   expect(nonlocal).toEqual([]);
+});
+test('an explicitly present empty selection still reads as none',async({page})=>{
+  await page.route('**/cases.generated.json',async route=>{
+    const cases=await (await route.fetch()).json();
+    cases.full.scenario_report.sections.significant_structure.selected.liquidity={status:'selected',items:[]};
+    await route.fulfill({json:cases});
+  });
+  const p=await open(page,'full');
+  await expect(p.getByTestId('b03-significant')).toContainText('Evaluated selection — none');
 });

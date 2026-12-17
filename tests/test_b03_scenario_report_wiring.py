@@ -181,3 +181,37 @@ def test_old_report_is_never_shown_as_current(completed):
     # Expired publication afterwards: nothing is rebuilt or revived.
     svc.tick({"mode": "synthetic", "status": "publication_expired", "bundle": None})
     assert svc.get(first["request_id"], None)["scenario_report"] == old["scenario_report"]
+
+
+# The published sidecar is a flat ``entries`` list with no per-category
+# "evaluated" marker, so a category with no entries cannot be told apart from
+# one the producer never evaluated. It must never read as "none".
+def _structural_entry(category):
+    return {"category": category, "level": dict(
+        id="synthetic:" + category, kind=category, label="Synthetic selected zone", timeframe="15m",
+        zone=dict(lower=20000.0, upper=20001.0), source="synthetic-test", status="active",
+        available_at_utc="2026-12-10T13:00:00+00:00")}
+
+
+@pytest.mark.parametrize("unavailable", [{}, None])
+@pytest.mark.parametrize("present", [(), ("support_resistance",), ("liquidity",)])
+def test_structural_category_without_entries_or_listing_is_unavailable(completed, present, unavailable):
+    _, value, done = completed
+    v = copy.deepcopy(value)
+    side = v["display"]["contextual_levels"]
+    cutoff = v["bundle"]["snapshot"]["as_of_utc"]
+    side["entries"] = [e for e in side["entries"] if e["category"] == "levels"]
+    for category in present:
+        entry = _structural_entry(category)
+        entry["level"]["available_at_utc"] = cutoff
+        side["entries"].append(entry)
+    side["structural_unavailable"] = unavailable
+    rep = report_from_publication(b01(done), v, inst(value))
+    assert rep["status"] == "completed_as_of", rep.get("reason")
+    selected = rep["sections"]["significant_structure"]["selected"]
+    for category in ("support_resistance", "liquidity"):
+        row = selected[category]
+        if category in present:
+            assert row["status"] == "selected" and [i["id"] for i in row["items"]] == ["synthetic:" + category]
+        else:
+            assert row == {"status": UNAVAILABLE, "reason": "selection_evaluation_not_reported"}

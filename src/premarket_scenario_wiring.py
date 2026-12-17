@@ -19,6 +19,12 @@ Publication flags are always explicit:
 Level readiness windows are required: a session pair whose readiness lacks
 ``start_utc`` or ``end_utc`` has its levels removed here, so the pure report
 shows that pair UNAVAILABLE instead of skipping the window check.
+
+The published sidecar has no per-category "evaluated" marker: an empty
+structural selection looks exactly like one the producer omitted. A structural
+category with no entries is therefore UNAVAILABLE, never "none". Reading it as
+none needs the producer to publish an explicit marker (for example
+``structural_evaluated: ["liquidity", ...]``) for this adapter to require.
 """
 from __future__ import annotations
 
@@ -32,6 +38,7 @@ REQUIRED_DISPLAY_FIELDS = ("contextual_levels", "warmup_snr")
 REQUIRED_SIDECAR_FIELDS = ("snapshot_id", "session_id", "instrument", "as_of_utc", "trading_date",
                            "previous_rth_date", "fresh", "readiness", "entries", "structural_unavailable")
 READINESS_WINDOW_MISSING = "readiness_window_missing"
+SELECTION_NOT_REPORTED = "selection_evaluation_not_reported"
 
 
 def publication_flags(value: Mapping[str, Any] | None) -> dict[str, bool]:
@@ -80,6 +87,9 @@ def adapt_sidecar(sidecar: Mapping[str, Any]) -> dict[str, Any]:
     for key in structural:
         if key in unavailable or "structural" in unavailable:
             structural[key] = None  # producer did not evaluate this selection
+        elif not structural[key]:
+            # No entries and no listing: not proof the producer evaluated it.
+            structural[key], unavailable[key] = None, SELECTION_NOT_REPORTED
     return {
         "session_id": sidecar["session_id"], "instrument": deepcopy(sidecar["instrument"]),
         "as_of_utc": sidecar["as_of_utc"], "trading_date": sidecar["trading_date"],

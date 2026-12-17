@@ -4,11 +4,21 @@ Source: Trade Brain PR9 @ 586ad6dd5730a0bbae87ed630dede97637c7ff1f; Trade Alerts
 
 ## Independent verification instructions (synthetic only)
 
-From repository root, with its normal Python test dependencies installed:
-```sh
+From repository root, with its normal Python test dependencies installed (`python -m pip install -r requirements.txt`). The generator needs `PYTHONPATH` to include both the repository root and `src`.
+
+PowerShell:
+```powershell
+$env:PYTHONPATH = "$PWD;$PWD\src"
 python dashboard/b03-preview/generate_cases.py
+```
+POSIX shell:
+```sh
+PYTHONPATH="$PWD:$PWD/src" python dashboard/b03-preview/generate_cases.py
+```
+Then, in either shell (no lockfile is committed, so `npm ci` does not work):
+```sh
 cd dashboard
-npm ci
+npm install --no-package-lock
 npm run build
 npx playwright install chromium
 npx playwright test --config b03-preview/playwright.config.ts
@@ -17,7 +27,7 @@ For manual inspection run `npm run dev -- --port 4183 --strictPort`, then open h
 
 ## Boundary
 
-`PremarketScenarioReport({record})` accepts an unknown frozen B01 refresh envelope. Scope is explicit in result.report_scope / strategy_analysis, not inferred from completed_as_of. No current status, ranking, entry prices, stop/target instructions, plot/export/order action, live bundle, or callbacks. Validates envelope/report identity, history and exact contract before displaying; backend remains authoritative. Shows null vs empty selected structure where producer preserves it; PR49 still collapses unavailable selection to null. A partial completion remains partial permanently. Unavailable source reasons remain visible. Use report data only; do not join /api/state.
+`PremarketScenarioReport({record})` accepts an unknown frozen B01 refresh envelope. Scope is explicit in result.report_scope / strategy_analysis, not inferred from completed_as_of. No current status, ranking, entry prices, stop/target instructions, plot/export/order action, live bundle, or callbacks. Validates envelope/report identity, history and exact contract before displaying; backend remains authoritative. Shows null vs empty selected structure where producer preserves it; The producer publishes no per-category "evaluated" marker, so a selected category with no entries is shown unavailable, not "none". A partial completion remains partial permanently. Unavailable source reasons remain visible. Use report data only; do not join /api/state.
 
 ## Coordinator integration gate
 
