@@ -5,12 +5,13 @@ from pathlib import Path
 from threading import Thread,Event,Lock
 import argparse,json,os
 
-from fastapi import FastAPI
+from fastapi import FastAPI,Request
 from fastapi.responses import FileResponse,RedirectResponse,JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from src.live_first_runtime import Orchestrator,Publication,stamp
 from src.live_first_sources import Synthetic,Mock
+from src.premarket_refresh_service import PremarketRefresh
 
 # ~90 calendar days ≈ 370 4h session bars before the observation start; the
 # newest 500 bars per timeframe are kept, so the initial ATR weight is negligible.
@@ -24,7 +25,7 @@ def load_rollover_start(path):
     if type(cfg["feed_minimum_bars"]) is not int or cfg["feed_minimum_bars"]<=0: raise ValueError("invalid feed_minimum_bars")
     return cfg
 
-def create_app(mode="synthetic", *, subscription=None, gaps=(), interval=1, workspace_directory=None, workspace_demo=False, record_synthetic=False, rollover_start=None, seed_closures=()):
+def create_app(mode="synthetic", *, refresh_clock=None, refresh_timeout=30.0, subscription=None, gaps=(), interval=1, workspace_directory=None, workspace_demo=False, record_synthetic=False, rollover_start=None, seed_closures=()):
     if record_synthetic and (mode!='synthetic' or not workspace_directory): raise ValueError('recording requires explicit synthetic mode and workspace directory')
     if workspace_demo and (mode!="synthetic" or not workspace_directory): raise ValueError("demo requires synthetic mode and explicit workspace directory")
     if mode not in ("synthetic","mock","live"): raise ValueError("unknown mode")
@@ -38,7 +39,17 @@ def create_app(mode="synthetic", *, subscription=None, gaps=(), interval=1, work
         if lo>=hi or lo.second or hi.second or lo.microsecond or hi.microsecond: raise ValueError("invalid closure interval")
         normalized.append((lo.isoformat(),hi.isoformat()))
     gaps=tuple(normalized)
-    publication=Publication(); stop=Event(); feed_lock=Lock(); feed_error=[]; live_source={}
+    def live_current(value):
+        """Live bundles stay visible only within the provider receipt deadline
+        and completed-bar age bound (shared by /api/state and B01 refresh)."""
+        bundle=value.get("bundle")
+        if mode!="live" or not bundle: return True
+        s=bundle["snapshot"]; c=s["last_completed_candle"]
+        deadline=value.get("provider_expires_utc")
+        return not (deadline is None or datetime.now(timezone.utc)>=datetime.fromisoformat(deadline) or c is None or (datetime.now(timezone.utc)-datetime.fromisoformat(c["close_utc"])).total_seconds()>s["feed"]["max_completed_age_seconds"])
+    def visible(value):
+        return value if live_current(value) else dict(mode=mode,status="completed_bar_expired",bundle=None)
+    publication=Publication(); refresh=PremarketRefresh(clock=refresh_clock,timeout_seconds=refresh_timeout,is_current=live_current,expected_origin="engine_recorded" if mode=="live" else "engine_reconstructed"); stop=Event(); feed_lock=Lock(); feed_error=[]; live_source={}
     def pump(source):
         try:
             while not stop.is_set():
@@ -93,6 +104,7 @@ def create_app(mode="synthetic", *, subscription=None, gaps=(), interval=1, work
                 else:
                     runtime.consume(view)
                 if recorder is not None: recorder.observe(publication.get())
+                refresh.tick(publication.get())
                 stop.wait(interval)
         except Exception as exc:
             failed=True
@@ -137,13 +149,23 @@ def create_app(mode="synthetic", *, subscription=None, gaps=(), interval=1, work
     def state():
         value=publication.get()
         value.setdefault("mode",mode)
-        bundle=value.get("bundle")
-        if mode=="live" and bundle:
-            s=bundle["snapshot"]; c=s["last_completed_candle"]
-            deadline=value.get("provider_expires_utc")
-            if deadline is None or datetime.now(timezone.utc)>=datetime.fromisoformat(deadline) or c is None or (datetime.now(timezone.utc)-datetime.fromisoformat(c["close_utc"])).total_seconds()>s["feed"]["max_completed_age_seconds"]:
-                value=dict(mode=mode,status="completed_bar_expired",bundle=None)
+        value=visible(value)
         return JSONResponse(value,headers={"Cache-Control":"no-store"})
+    @app.post("/api/premarket/refresh")
+    async def premarket_refresh(request: Request):
+        # Simple cross-site form posts cannot set a JSON content type.
+        if request.headers.get("content-type","").split(";")[0].strip()!="application/json":
+            return JSONResponse({"error":"application/json required"},status_code=415)
+        record,created=refresh.request(visible(publication.get()))
+        return JSONResponse(record,status_code=202 if created else 200,headers={"Cache-Control":"no-store"})
+    @app.get("/api/premarket/refresh/{request_id}")
+    def premarket_refresh_status(request_id: str):
+        record=refresh.get(request_id,visible(publication.get()))
+        if record is None: return JSONResponse({"error":"unknown request"},status_code=404)
+        return JSONResponse(record,headers={"Cache-Control":"no-store"})
+    @app.get("/api/premarket")
+    def premarket_summary():
+        return JSONResponse(refresh.summary(visible(publication.get())),headers={"Cache-Control":"no-store"})
     @app.get("/api/health")
     def health():
         v=publication.get()
