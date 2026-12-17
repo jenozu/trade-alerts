@@ -239,8 +239,13 @@ class Publication:
     """Atomic in-memory latest envelope; expiry is independent of producer thread."""
     def __init__(self, lease_seconds=20):
         self.lock=Lock(); self.lease=lease_seconds; self.value=None; self.at=0
-    def set(self, value):
-        with self.lock: self.value=deepcopy(value); self.at=monotonic()
+    def set(self, value, *, lease_started=None):
+        """Publish atomically. lease_started (a monotonic time from current_lease())
+        republishes a revision under the ORIGINAL lease of the envelope it revises:
+        never a new or extended lease."""
+        with self.lock:
+            self.value=deepcopy(value)
+            self.at=monotonic() if lease_started is None else min(lease_started,monotonic())
     def updating(self, mode):
         """Mark a recalculation in progress.
 
@@ -254,12 +259,14 @@ class Publication:
                     and monotonic()-self.at < self.lease):
                 self.value=dict(self.value,status="updating"); return
             self.value={"mode":mode,"status":"calculating","bundle":None}; self.at=monotonic()
-    def current_snapshot_id(self):
-        """Id of the stored envelope's snapshot regardless of lease (B02 writer
-        check only; readers always use get(), which enforces the lease)."""
+    def current_lease(self):
+        """(snapshot id, lease start) of the stored envelope regardless of expiry
+        (B02 writer checks only; readers always use get(), which enforces the lease)."""
         with self.lock:
             bundle=(self.value or {}).get("bundle")
-            return bundle["snapshot"]["snapshot_id"] if bundle else None
+            return (bundle["snapshot"]["snapshot_id"] if bundle else None), self.at
+    def lease_expired(self, lease_started):
+        return monotonic()-lease_started >= self.lease
     def get(self):
         with self.lock:
             if self.value is None: return {"status":"starting","bundle":None}
@@ -297,9 +304,9 @@ class Orchestrator:
                         strategy_withheld_expired=0,strategy_failed=0,skipped_busy=0)
         self._jobs=Condition(Lock()); self._job=None; self._running=None
         self._worker=None; self._closed=False
-    def _set(self, value):
+    def _set(self, value, lease_started=None):
         with self.writer:
-            self.publication.set(value)
+            self.publication.set(value, lease_started=lease_started)
             self.on_publish(self.publication.get())
     def block(self, reason):
         self.was_blocked=True
@@ -353,15 +360,17 @@ class Orchestrator:
             s=validate_snapshot(s,expected_namespace=source_namespace(inst),
                 expected_analysis_origin=engine.analysis_origin)
             with self.writer:
-                # Lease expiry of the visible context-first envelope does not cancel
-                # its strategy computation; a block, newer snapshot or epoch does.
-                current_id=self.publication.current_snapshot_id()
+                current_id,_=self.publication.current_lease()
                 # The envelope this result was computed against must still be the
                 # one published: never overwrite a block, a newer snapshot or a
                 # different epoch.
                 if (engine is not self.engine or job["epoch"]!=self.epoch
                         or current_id is None or current_id!=job["expect_current"]):
                     self.stats["strategy_superseded"]+=1; return
+                # A result finishing after the context-first envelope's ORIGINAL
+                # lease is late: withheld, never shown as current, never re-leased.
+                if self.publication.lease_expired(job["lease_started"]):
+                    self.stats["strategy_withheld_expired"]+=1; return
                 envelope=self._envelope(s,job,stage="full")
                 if envelope is None:
                     # Original receipt/completed deadlines passed while computing:
@@ -371,7 +380,8 @@ class Orchestrator:
                     commit()
                 except ContractError:
                     self.stats["strategy_superseded"]+=1; return
-                self._set(envelope)
+                # Remaining original lease only (no renewal).
+                self._set(envelope,lease_started=job["lease_started"])
                 if self.recorder: self.recorder.publish(deepcopy(envelope["bundle"]))
                 self.stats["strategy_published"]+=1
         except Exception as exc:
@@ -578,9 +588,11 @@ class Orchestrator:
                 if deferred:
                     # Context-first snapshot is revised at the identical cutoff; a
                     # preview-only change computes a new full snapshot directly.
-                    current=self.publication.get().get("bundle")
-                    self._submit(dict(job,revises=s["snapshot_id"] if s is not None else None,refresh=refresh,
-                        expect_current=current["snapshot"]["snapshot_id"] if current else None))
+                    with self.writer:
+                        current_id,lease_started=self.publication.current_lease()
+                        if self.publication.lease_expired(lease_started): current_id=None
+                        self._submit(dict(job,revises=s["snapshot_id"] if s is not None else None,refresh=refresh,
+                            expect_current=current_id,lease_started=lease_started))
             self.prefix=list(rows); self.last_preview=deepcopy(preview)
             # A degraded diagnostic publication cannot carry a strategy thesis
             # into recovery. The ordinary recovery path resets the dataset.

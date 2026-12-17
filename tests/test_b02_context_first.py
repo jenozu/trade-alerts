@@ -182,11 +182,11 @@ def test_repeated_refresh_requests_cannot_starve_the_full_analysis():
     o.close_worker()
 
 
-def captured_runtime(lease_seconds=3600):
+def captured_runtime(lease_seconds=3600, **kw):
     """Background-mode orchestrator whose jobs are captured, then run synchronously."""
     src = Synthetic(); src.step()
     pub = Publication(lease_seconds=lease_seconds)
-    o = Orchestrator("synthetic", approved_gaps=src.gaps, publication=pub, background_strategy=True)
+    o = Orchestrator("synthetic", approved_gaps=src.gaps, publication=pub, background_strategy=True, **kw)
     jobs = []
     o._submit = jobs.append
     return src, pub, o, jobs
@@ -206,12 +206,48 @@ def test_job_queued_before_a_newer_context_first_commit_is_superseded_not_a_fail
     assert pub.get()["bundle"]["snapshot"]["supersedes_id"] == newest
 
 
-def test_visible_lease_expiry_does_not_cancel_the_strategy_or_renew_the_old_envelope():
-    src, pub, o, jobs = captured_runtime(lease_seconds=0.2)
+def test_result_finishing_after_the_original_lease_is_withheld_never_current():
+    """Coordinator finding on PR #48: a late full result must not be published as
+    current with a new lease."""
+    published = []
+    src, pub, o, jobs = captured_runtime(lease_seconds=0.2, on_publish=published.append)
     o.consume(src.view())
-    partial_id = pub.current_snapshot_id()
+    partial = o.engine.last_snapshot()
+    before = len(published)
     time.sleep(0.3)
-    assert pub.get()["status"] == "publication_expired"     # old envelope expired, not renewed
+    assert pub.get()["status"] == "publication_expired"
     o._run_strategy(jobs[0])
+    assert o.stats["strategy_withheld_expired"] == 1 and o.stats["strategy_published"] == 0
+    assert pub.get()["status"] == "publication_expired" and pub.get()["bundle"] is None
+    assert len(published) == before                         # refresh.tick never sees it
+    assert o.engine.last_snapshot()["snapshot_id"] == partial["snapshot_id"]   # not committed
+    assert not o.was_blocked
+
+
+def test_result_within_the_lease_carries_the_original_deadline_not_a_new_one():
+    src, pub, o, jobs = captured_runtime(lease_seconds=120)
+    o.consume(src.view())
+    partial_id, started = pub.current_lease()
+    o._run_strategy(jobs[0])
+    current_id, at = pub.current_lease()
     v = pub.get()
     assert v["status"] == "ready" and v["bundle"]["snapshot"]["supersedes_id"] == partial_id
+    assert at == started                                     # no renewal
+    pub.lease = 0.01 + (time.monotonic() - started)          # expires at the ORIGINAL start
+    time.sleep(0.05)
+    assert pub.get()["status"] == "publication_expired"
+
+
+def test_late_result_cannot_complete_a_pending_manual_refresh():
+    from src.premarket_refresh_service import PremarketRefresh
+    pending = [False]
+    src, pub, o, jobs = captured_runtime(lease_seconds=0.2, partial_requested=lambda: pending[0])
+    refresh = PremarketRefresh()
+    o.on_publish = refresh.tick
+    o.consume(src.view())
+    time.sleep(0.3)
+    r, _ = refresh.request(pub.get())
+    o._run_strategy(jobs[0])                                 # late: withheld
+    got = refresh.get(r["request_id"], None)
+    assert got["status"] != "completed"
+    assert o.stats["strategy_withheld_expired"] == 1
