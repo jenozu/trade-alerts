@@ -15,7 +15,7 @@ permissions:
 jobs:
   regression:
     runs-on: ubuntu-22.04
-    timeout-minutes: 20
+    timeout-minutes: 40  # two full combined-suite passes (~10 min each) plus install
     env:
       GIT_AUTHOR_NAME: CI Fixture
       GIT_AUTHOR_EMAIL: ci-fixture@example.invalid
