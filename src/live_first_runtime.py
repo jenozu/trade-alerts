@@ -239,13 +239,22 @@ class Publication:
     """Atomic in-memory latest envelope; expiry is independent of producer thread."""
     def __init__(self, lease_seconds=20):
         self.lock=Lock(); self.lease=lease_seconds; self.value=None; self.at=0
+        self.issued_utc=None; self.expires_utc=None
     def set(self, value, *, lease_started=None):
         """Publish atomically. lease_started (a monotonic time from current_lease())
         republishes a revision under the ORIGINAL lease of the envelope it revises:
         never a new or extended lease."""
         with self.lock:
+            if lease_started is None:
+                self.at=monotonic()
+                self.issued_utc=datetime.now(UTC)
+                self.expires_utc=self.issued_utc+timedelta(seconds=self.lease)
+            elif lease_started != self.at or self.expires_utc is None:
+                raise ValueError("original publication lease unavailable")
             self.value=deepcopy(value)
-            self.at=monotonic() if lease_started is None else min(lease_started,monotonic())
+            if self.value.get("bundle") is not None:
+                self.value["publication_issued_utc"]=self.issued_utc.isoformat()
+                self.value["publication_expires_utc"]=self.expires_utc.isoformat()
     def updating(self, mode):
         """Mark a recalculation in progress.
 
@@ -256,9 +265,11 @@ class Publication:
         """
         with self.lock:
             if (self.value is not None and self.value.get("bundle") is not None
-                    and monotonic()-self.at < self.lease):
+                    and monotonic()-self.at < self.lease
+                    and self.expires_utc is not None and datetime.now(UTC)<self.expires_utc):
                 self.value=dict(self.value,status="updating"); return
             self.value={"mode":mode,"status":"calculating","bundle":None}; self.at=monotonic()
+            self.issued_utc=datetime.now(UTC); self.expires_utc=self.issued_utc+timedelta(seconds=self.lease)
     def current_lease(self):
         """(snapshot id, lease start) of the stored envelope regardless of expiry
         (B02 writer checks only; readers always use get(), which enforces the lease)."""
@@ -266,13 +277,16 @@ class Publication:
             bundle=(self.value or {}).get("bundle")
             return (bundle["snapshot"]["snapshot_id"] if bundle else None), self.at
     def lease_expired(self, lease_started):
-        return monotonic()-lease_started >= self.lease
+        with self.lock:
+            return (lease_started != self.at or monotonic()-lease_started >= self.lease
+                    or self.expires_utc is None or datetime.now(UTC)>=self.expires_utc)
     def get(self):
         with self.lock:
             if self.value is None: return {"status":"starting","bundle":None}
             # >= : a zero lease is expired even within one coarse clock tick
             # (Windows monotonic resolution is ~15.6 ms).
-            if monotonic()-self.at >= self.lease:
+            if (monotonic()-self.at >= self.lease or self.expires_utc is None
+                    or datetime.now(UTC)>=self.expires_utc):
                 return {"mode":self.value["mode"],"status":"publication_expired","bundle":None}
             return deepcopy(self.value)
 
@@ -295,6 +309,8 @@ class Orchestrator:
         self.engine=None; self.key=None; self.prefix=[]; self.last_cutoff=None
         self.run=uuid4().hex; self.epoch=0; self.failed=False; self.was_blocked=False
         self.last_preview=None; self.last_feed=None; self.last_error=None
+        # Do not lose the observation watermark on disconnect or same-contract rewarm.
+        self.last_observation=None
         self.processed=0
         self.background=background_strategy
         self.partial_requested=partial_requested or (lambda: False)
@@ -309,8 +325,9 @@ class Orchestrator:
             self.publication.set(value, lease_started=lease_started)
             self.on_publish(self.publication.get())
     def block(self, reason):
-        self.was_blocked=True
-        self._set(dict(mode=self.mode,status=reason,bundle=None))
+        with self.writer:
+            self.was_blocked=True
+            self._set(dict(mode=self.mode,status=reason,bundle=None))
     # -- B02 background strategy worker ----------------------------------------
     def strategy_busy(self):
         with self._jobs:
@@ -387,7 +404,9 @@ class Orchestrator:
         except Exception as exc:
             self.stats["strategy_failed"]+=1
             with self.writer:
-                if engine is self.engine and job["epoch"]==self.epoch:
+                current_id,_=self.publication.current_lease()
+                if (engine is self.engine and job["epoch"]==self.epoch
+                        and current_id is not None and current_id==job["expect_current"]):
                     self.last_error=str(exc) if self.mode!="live" else type(exc).__name__
                     self.block("input_or_analysis_rejected:"+type(exc).__name__)
     def _envelope(self, s, job, *, stage):
@@ -427,8 +446,10 @@ class Orchestrator:
             last=s["last_completed_candle"]; bound=context["market_feed"]["max_completed_age_seconds"]
             if last is None or bound is None or (now-stamp(last["close_utc"])).total_seconds()>bound:
                 return None
-        fresh=job["ready"] and s["feed"]["freshness"]=="fresh" and context["fresh"]
-        status=("ready" if stage=="full" else CONTEXT_FIRST_STATUS) if fresh else "warming_up_or_degraded"
+        fresh=s["feed"]["freshness"]=="fresh" and context["fresh"]
+        status=(CONTEXT_FIRST_STATUS if stage=="context_first" and fresh
+                else "ready" if stage=="full" and fresh and job["ready"]
+                else "warming_up_or_degraded")
         return dict(mode=self.mode,status=status,bundle=bundle,display=display,
             provider_expires_utc=view.get("provider_expires_utc") if self.mode=="live" else None)
     def _new_engine(self, instrument, key, bound):
@@ -457,8 +478,9 @@ class Orchestrator:
             key=(view["generation"],inst["contract_id"],inst["rollover_id"],
                  None if seed is None else digest(seed))
             if self.key!=key:
-                self.block("new_contract_warmup")
-                self._new_engine(inst,key,feed["max_completed_age_seconds"])
+                with self.writer:
+                    self.block("new_contract_warmup")
+                    self._new_engine(inst,key,feed["max_completed_age_seconds"])
             if not same_metadata(inst,self.engine.instrument): raise ValueError("metadata_changed")
             validate_candle_series(rows,inst,"1m",cutoff.isoformat())
             if len(rows)<len(self.prefix) or any(canonical_bytes(a)!=canonical_bytes(b)
@@ -475,12 +497,20 @@ class Orchestrator:
                     self.block("trade_receipt_expired"); return
             if self.last_cutoff is not None and cutoff<=self.last_cutoff:
                 return
+            # A later poll cutoff or a new claimed provider deadline alone is not
+            # new candle/trade evidence. An expired publication cannot be reissued
+            # by polling the same completed prefix and preview.
+            observation_key=digest([inst, rows[-1] if rows else None, preview])
+            same_observation=observation_key==self.last_observation
             # On recovery, retain immutable history but do not advance a stale
             # scenario through a discontinuity. Warm up a separate dataset.
+            if same_observation and not diagnostic_only and self.was_blocked:
+                return
             if self.was_blocked and not diagnostic_only and self.engine is not None and self.last_cutoff is not None:
-                prior=self.prefix
-                self._new_engine(inst,key,feed['max_completed_age_seconds'])
-                self.prefix=prior
+                with self.writer:
+                    prior=self.prefix
+                    self._new_engine(inst,key,feed['max_completed_age_seconds'])
+                    self.prefix=prior
             self.was_blocked=False
             if self.prefix and len(rows)==len(self.prefix) and preview==self.last_preview and not diagnostic_only:
                 # A retained snapshot is not a new observation. Never renew its
@@ -498,8 +528,7 @@ class Orchestrator:
                     current_health=observation_feed(view,dict(as_of_utc=cutoff.isoformat(),
                         instrument=inst,last_completed_candle=rows[-1] if rows else None),mode=self.mode)
                     old_deadline=current.get("provider_expires_utc")
-                    # If the original lease has expired, publish a newly
-                    # validated snapshot rather than extending the old one.
+                    # A retained observation keeps both original deadlines.
                     live_valid=(self.mode!="live" or (old_deadline is not None
                         and datetime.now(UTC)<stamp(old_deadline)
                         and stamp(old_deadline)<=stamp(view["provider_expires_utc"])))
@@ -508,6 +537,12 @@ class Orchestrator:
                             and (not rows or current_health["last_received_utc"] is not None
                                 and stamp(current_health["last_received_utc"])>=stamp(rows[-1]["received_at_utc"]))):
                         return
+            if same_observation and not diagnostic_only:
+                # Crossing a minute boundary may make a completed reading due.
+                # With no new causal evidence, withhold rather than renew/re-date.
+                if self.publication.get().get("bundle") is not None:
+                    self.block("awaiting_new_observation")
+                return
             new_bars=len(rows)>len(self.prefix) or not self.prefix
             if self.background and not diagnostic_only and not new_bars and self.strategy_busy() \
                     and not self._refresh_preempts():
@@ -550,12 +585,18 @@ class Orchestrator:
                 # Nonfinal catch-up prefixes are not current market state.
                 observation = observation_feed(view, dict(as_of_utc=at.isoformat(), instrument=inst,
                     last_completed_candle=part[-1] if part else None), mode=self.mode) if final else None
-                connection="connected" if ready and final and observation["freshness"]=="fresh" else "disconnected"
+                # The app's canonical context-first snapshot is independent of
+                # strategy/SNR warmup. The inline compatibility path is unchanged.
+                context_current=(not diagnostic_only and final and observation["freshness"]=="fresh"
+                                 and observation["connection"]=="connected")
+                independent=self.background and context_current
+                connection="connected" if context_current and (ready or independent) else "disconnected"
                 job=dict(engine=self.engine,epoch=self.epoch,inst=inst,at=at,part=part,preview=p,
                     frames=frames,previews=previews,snr=snr,snr_frames=snr_frames,seed=seed,
                     seed_quality=seed_quality,ready=ready,view=view,started=started,revises=None)
                 # B02: only a final, fully ready, fresh observation can run the strategy.
-                deferred=self.background and final and connection=="connected"
+                deferred=independent and ready
+                context_first=independent and not ready
                 if deferred:
                     current_full=(prior_envelope.get("bundle") is not None and prior_envelope.get("status")=="ready"
                         and (prior_envelope.get("display") or {}).get("analysis_stage")=="full")
@@ -566,7 +607,7 @@ class Orchestrator:
                         provisional=p,signed_snr=snr['completed'],snr_instrument=inst,
                         analysis_at_utc=max(at,datetime.now(UTC)).isoformat(),
                         publication_clock=lambda:max(at,datetime.now(UTC)).isoformat(),
-                        strategy=False) if deferred and context_first else None
+                        strategy=False) if context_first else None
                     if s is None and not deferred:
                         s=self.engine.update(part,as_of_utc=at.isoformat(),connection=connection,
                             provisional=p,signed_snr=snr['completed'],snr_instrument=inst,
@@ -577,13 +618,13 @@ class Orchestrator:
                             expected_analysis_origin=self.engine.analysis_origin)
                     self.last_cutoff=at; self.processed+=1
                     if final and s is not None:
-                        envelope=self._envelope(s,job,stage="context_first" if deferred else "full")
+                        envelope=self._envelope(s,job,stage="context_first" if context_first else "full")
                         if envelope is None:
                             reason=("trade_receipt_expired" if view.get("provider_expires_utc") is None
                                 or datetime.now(UTC)>=stamp(view["provider_expires_utc"]) else "completed_bar_expired")
                             self.block(reason); return
                         self._set(envelope)
-                        if deferred: self.stats["context_first"]+=1
+                        if context_first: self.stats["context_first"]+=1
                         if self.recorder: self.recorder.publish(deepcopy(envelope["bundle"]))
                 if deferred:
                     # Context-first snapshot is revised at the identical cutoff; a
@@ -594,6 +635,7 @@ class Orchestrator:
                         self._submit(dict(job,revises=s["snapshot_id"] if s is not None else None,refresh=refresh,
                             expect_current=current_id,lease_started=lease_started))
             self.prefix=list(rows); self.last_preview=deepcopy(preview)
+            if not diagnostic_only: self.last_observation=observation_key
             # A degraded diagnostic publication cannot carry a strategy thesis
             # into recovery. The ordinary recovery path resets the dataset.
             if diagnostic_only: self.was_blocked=True
