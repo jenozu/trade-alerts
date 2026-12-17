@@ -454,8 +454,11 @@ class Orchestrator:
         status=(CONTEXT_FIRST_STATUS if stage=="context_first" and fresh
                 else "ready" if stage=="full" and fresh and job["ready"]
                 else "warming_up_or_degraded")
-        return dict(mode=self.mode,status=status,bundle=bundle,display=display,
+        value=dict(mode=self.mode,status=status,bundle=bundle,display=display,
             provider_expires_utc=view.get("provider_expires_utc") if self.mode=="live" else None)
+        if self.mode=="live":
+            value["completed_expires_utc"]=(stamp(last["close_utc"])+timedelta(seconds=bound)).isoformat()
+        return value
     def _new_engine(self, instrument, key, bound):
         self.epoch+=1
         self.engine=ContinuousAnalysis(instrument,self.strategy,self.sessions,
@@ -506,6 +509,10 @@ class Orchestrator:
             # by polling the same completed prefix and preview.
             observation_key=(source_namespace(inst),inst["contract_id"],inst["rollover_id"])
             prior_completed,prior_preview=self.observation_watermarks.get(observation_key,(None,None))
+            if preview is not None:
+                validate_candle(preview,inst,cutoff.isoformat())
+                if preview["completed"] or preview["timeframe"]!="1m":
+                    raise ValueError("invalid_provisional")
             completed_open=stamp(rows[-1]["open_utc"]) if rows else None
             preview_receipt=stamp(preview["received_at_utc"]) if preview else None
             # Removing an expired preview, revisiting an older preview, or
