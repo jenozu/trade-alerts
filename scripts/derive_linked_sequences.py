@@ -122,7 +122,7 @@ def derive(source, output, *, repository=ROOT, sequence_contract=CONTRACT):
             raise ValueError('Summary segment must match the locked feature artifact')
         files[f'scored_cache_candidate:{number}'] = features
         files[f'source_lifecycle:{number}'] = checked_file(source, str(features.parent.relative_to(source) / 'processed/fvg/fvg_lifecycle.csv'))
-    files.update({f'code:{path.relative_to(repository)}': path for path in sorted((repository / 'src').glob('*.py'))})
+    files.update({f'code:{path.relative_to(repository).as_posix()}': path for path in sorted((repository / 'src').glob('*.py'))})
     files['code:scripts/derive_linked_sequences.py'] = repository / 'scripts/derive_linked_sequences.py'
     execution = {'mode': 'linked_sequence_derivation_only', 'sequence_contract': sequence_contract}
     if sequence_contract == CHRONOLOGY:

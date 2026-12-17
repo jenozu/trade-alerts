@@ -574,3 +574,20 @@ def test_collector_exits_nonzero_and_emits_fail_safe_without_credentials(
 
     assert exc_info.value.code == 1
     assert "NO ANALYSIS — PROJECTX DATA UNAVAILABLE" in capsys.readouterr().err
+
+
+def test_provider_error_bodies_are_not_disclosed(monkeypatch):
+    import traceback
+    marker = "synthetic-sensitive-response-marker"
+    def fail(_request, timeout):
+        raise HTTPError("https://api.example.invalid/test", 400, marker, hdrs=None, fp=BytesIO(marker.encode()))
+    monkeypatch.setattr(projectx_client, "urlopen", fail)
+    with pytest.raises(ProjectXHTTPError) as exc:
+        http_post_json("/test", {}, max_retries=1)
+    assert marker not in str(exc.value)
+    assert marker not in "".join(traceback.format_exception(exc.type, exc.value, exc.tb))
+    monkeypatch.setattr(projectx_client, "urlopen", lambda *_args, **_kwargs: _FakeResponse({"success": False, "errorMessage": marker, "errorCode": marker}))
+    with pytest.raises(projectx_client.ProjectXAPIError) as api_exc:
+        http_post_json("/test", {}, max_retries=1)
+    assert marker not in str(api_exc.value)
+    assert api_exc.value.error_code is None
