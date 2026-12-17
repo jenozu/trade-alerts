@@ -351,7 +351,13 @@ class TradingJournal:
         require(not self.storage._one("SELECT 1 FROM journal_execution_keys WHERE fill_id=?",
                                       (fill["fill_id"],)), "duplicate fill ID")
         trade["fills"].append(fill)
-        calculate_metrics(trade)
+        metrics = calculate_metrics(trade)
+        # F-014: an appended/imported fill must not leave recorded stop changes
+        # outside the holding interval (same rule correct_fill enforces).
+        for stop in trade["stops"]:
+            require(metrics["entry_at"] is not None and stop["changed_at"] >= metrics["entry_at"]
+                    and (metrics["exit_at"] is None or stop["changed_at"] <= metrics["exit_at"]),
+                    "fill would invalidate stop history")
         self.storage._db.execute("INSERT INTO journal_execution_keys VALUES(?,?,?,?)",
                                  (trade["category"],source_key,trade_id,fill["fill_id"]))
         self._append(trade_id,"fill",fill)

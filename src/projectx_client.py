@@ -160,9 +160,14 @@ def format_api_datetime(value: datetime) -> str:
     )
 
 
+def _safe_api_error_code(data: dict[str, Any]) -> int | None:
+    value = data.get("errorCode")
+    return value if type(value) is int else None
+
+
 def _api_error_message(endpoint: str, data: dict[str, Any]) -> str:
-    message = data.get("errorMessage") or data.get("message") or "Unknown error"
-    return f"ProjectX API error for {endpoint}: {message} (code={data.get('errorCode')})"
+    # Provider error strings may echo request credentials or account details.
+    return f"ProjectX API error for {endpoint} (code={_safe_api_error_code(data)})"
 
 
 def http_post_json(
@@ -197,24 +202,23 @@ def http_post_json(
                 body = response.read().decode("utf-8")
             data = json.loads(body)
         except HTTPError as exc:
-            error_body = exc.read().decode("utf-8", errors="replace")
             retryable = exc.code == 429 or 500 <= exc.code < 600
             if retryable and attempt < max_retries:
                 sleep_func(float(min(2**attempt, 30)))
                 continue
             raise ProjectXHTTPError(
-                f"ProjectX HTTP {exc.code} for {endpoint}: {error_body[:1000]}",
+                f"ProjectX HTTP {exc.code} for {endpoint}",
                 status_code=exc.code,
-            ) from exc
+            ) from None
         except URLError as exc:
             if attempt < max_retries:
                 sleep_func(float(min(2**attempt, 30)))
                 continue
             raise ProjectXError(
-                f"Could not reach ProjectX endpoint {endpoint}: {exc.reason}"
-            ) from exc
+                f"Could not reach ProjectX endpoint {endpoint}"
+            ) from None
         except json.JSONDecodeError as exc:
-            raise ProjectXError(f"ProjectX returned invalid JSON for {endpoint}.") from exc
+            raise ProjectXError(f"ProjectX returned invalid JSON for {endpoint}.") from None
 
         if not isinstance(data, dict):
             raise ProjectXError(
@@ -222,7 +226,7 @@ def http_post_json(
             )
         if data.get("success") is False:
             raise ProjectXAPIError(
-                _api_error_message(endpoint, data), error_code=data.get("errorCode")
+                _api_error_message(endpoint, data), error_code=_safe_api_error_code(data)
             )
         return data
 
