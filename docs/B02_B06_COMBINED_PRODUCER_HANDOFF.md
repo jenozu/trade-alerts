@@ -32,10 +32,16 @@ Canonical source `publication_issued_utc` and `publication_expires_utc` cap the 
 
 ## Targeted verification evidence and non-claims
 
-- Hosted workflow [50353830162](https://github.com/jenozu/trade-alerts/actions/runs/50353830162), job `155337787082`, checked out **exact** `7d0aed1218970f0ac98d051246ed0594a9c33705`: original producer suite **26/26**, runtime adapter **7/7**, original and runtime Node golden signature/tamper verification PASS. No full B02 regression rerun. Earlier standalone 26/26 and adapter 5/5 also passed. Later commit adds a real B02 orchestrator fail-closed synthetic history test; do not claim it passed until its exact successor workflow is verified.
+- Hosted workflow [50353830162](https://github.com/jenozu/trade-alerts/actions/runs/50353830162), job `155337787082`, checked out **exact** `7d0aed1218970f0ac98d051246ed0594a9c33705`: original producer suite **26/26**, runtime adapter **7/7**, original and runtime Node golden signature/tamper verification PASS. No full B02 regression rerun. Earlier standalone 26/26 and adapter 5/5 also passed. Verified final successor below includes real accepted B02 Orchestrator fail-closed synthetic history and immediate block-callback regression.
 - Hosted Python v3.11, Node v22; pinned actions; workflow `.github/workflows/verify-b02-b06-producer.yml` runs only targeted producer tests and golden checks on the isolated branch.
 - Pre-existing PR56 fully accepted B02 evidence (1,345 full twice, 77 focused, 29 provenance, SNR, calendar and browser) reused from independent Trade Brain PR13. No redundant suite or real provider test.
 - This adapter is **not** a live consumer wire/HTTP implementation. No real B06 extension/WebCrypto consumer run, installed permission, network listener or chart mutation was executed. B06/B07 must perform exact cross-repo adapter tests using these vectors and paired pins.
+
+### Final targeted exact-code checkout: PASS
+
+Hosted workflow **[50354187112](https://github.com/jenozu/trade-alerts/actions/runs/50354187112)**, job **155339040966** checked out precisely `dcfdb460d975d6892ae1708c89551f2db5083f17` on the isolated development branch. Actual job logs: **26/26** existing authenticated schema-v2 producer tests, **8/8** new adapter tests including accepted B02 Orchestrator fail-closed historical observation, immediate in-process unhealthy block invalidation, no GET renewal, expired/stale/history/cutoff/refusal, deterministic unsigned vector reproduction; **original Node protocol** and **runtime-derived Node P-256 signature/tamper golden verification** both passed. Exit success. This is exact checkout, not a synthetic PR merge ref. No broad B02 suite rerun. Earlier 50353946203 failed solely from missing `src` in the standalone unittest import context; corrected by targeted workflow `PYTHONPATH=.:src`; no safeguard or test weakened.
+
+Handoff/documentation-only commits after this tested source checkpoint do not change the checked program/test/workflow tree. Producer source acceptance is **ACCEPT-WITH-LIMITS (disabled synthetic seam only)**; cross-repository Topstep consumer, B07 integrated scenario matrix, B03 HTTP/report panel, B08/B09 and production authorization remain separate gates.
 
 ## Isolation and B03 coordination
 
