@@ -21,7 +21,7 @@ test('full: exact contract, six signed rows, eight level slots, contextual evide
   await expect(p.getByTestId('b03-snr-30m')).toContainText('Neutral');
   await expect(p.getByTestId('b03-snr-4h')).toContainText('-1.25');
   await expect(p.getByTestId('b03-structure')).toContainText('bearish CHoCH');
-  await expect(p.getByTestId('b03-structure')).toContainText('no frame, including a CHoCH, sets bias');
+  await expect(p.getByTestId('b03-structure')).toContainText('No frame, including a CHoCH, sets bias');
   await expect(p.getByTestId('b03-level-pdh')).toContainText('20,100.00');
   await expect(p.getByTestId('b03-level-pmh')).toContainText('developing');
   await expect(p.getByTestId('b03-level-london_high')).toContainText('missing_completed_minutes');
@@ -113,7 +113,7 @@ test('presentation boundary and unavailable states, synthetic wire mutations onl
   await expect(p.getByTestId('b03-snr')).toContainText('SNR alone never confirms entry');
 });
 test('stale and provisional values cannot appear as completed readings',async({page})=>{
-  for(const mode of ['stale','provisional','malformed']){
+  for(const mode of ['stale','provisional','malformed','nonfinite']){
     await page.route('**/cases.generated.json',async route=>{
       const response=await route.fetch();const cases=await response.json();
       const report=cases.full.scenario_report;
@@ -121,11 +121,12 @@ test('stale and provisional values cannot appear as completed readings',async({p
       if(mode==='stale')report.warnings=['feed_not_fresh_at_cutoff'];
       if(mode==='provisional')row.completed=false;
       if(mode==='malformed')row.value='Infinity';
-      await route.fulfill({response,json:cases});
+      if(mode==='nonfinite'){row.value='NONFINITE_SENTINEL';await route.fulfill({response,body:JSON.stringify(cases).replace('"NONFINITE_SENTINEL"','1e999')});}
+      else await route.fulfill({response,json:cases});
     });
     const p=await open(page,'full');const card=p.getByTestId('b03-snr-1m');
     await expect(card.locator('strong')).toHaveText('—');
-    if(mode!=='malformed')await expect(card).toContainText(mode==='stale'?'Stale':'Provisional');
+    await expect(card).toContainText(mode==='stale'?'Stale':mode==='provisional'?'Provisional':'Unavailable');
     await page.unroute('**/cases.generated.json');
   }
 });
