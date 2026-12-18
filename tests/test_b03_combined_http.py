@@ -44,7 +44,11 @@ def test_read_only_http_summary_and_historical_id_retain_their_own_frozen_source
     old_record = old.json()
     assert old_record["historical"] is True
     assert old_record["scenario_report"]["historical"] is True
-    assert old_record["scenario_report"]["source_ref"] != full["scenario_report"]["source_ref"]
+    # Full and historical synthetic cases intentionally use the same snapshot.
+    # Their immutable request identities and report scopes differ, not market ticks.
+    assert old_record["scenario_report"]["source_ref"] == historical["scenario_report"]["source_ref"]
+    assert old_record["request_id"] != full["request_id"]
+    assert old_record["result"]["report_scope"] == "partial_independent_context"
     assert "current" not in old_record["scenario_report"]
     assert client.get("/api/premarket/refresh/unknown").status_code == 404
     assert client.post("/api/premarket/refresh", data="").status_code == 415
