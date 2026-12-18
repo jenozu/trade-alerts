@@ -329,6 +329,19 @@ class Orchestrator:
             self.was_blocked=True
             self._set(dict(mode=self.mode,status=reason,bundle=None))
     # -- B02 background strategy worker ----------------------------------------
+    def _current_context(self):
+        """Admission must respect the same original live deadlines as API readers."""
+        value=self.publication.get()
+        if value.get("mode")=="live" and value.get("bundle") is not None:
+            now=datetime.now(UTC)
+            deadline=value.get("provider_expires_utc")
+            snapshot=value["bundle"]["snapshot"]
+            last=snapshot["last_completed_candle"]
+            bound=snapshot["feed"]["max_completed_age_seconds"]
+            if (deadline is None or now>=stamp(deadline) or last is None or bound is None
+                    or (now-stamp(last["close_utc"])).total_seconds()>bound):
+                return dict(mode=self.mode,status="completed_bar_expired",bundle=None)
+        return value
     def strategy_busy(self):
         with self._jobs:
             return self._running is not None or self._job is not None
@@ -561,13 +574,23 @@ class Orchestrator:
                 # Crossing a minute boundary may make a completed reading due.
                 # With no new causal evidence, withhold rather than renew/re-date.
                 if self.publication.get().get("bundle") is not None:
-                    self.block("awaiting_new_observation")
+                    # The evidence and feed are unchanged and healthy, so this
+                    # withhold is not an input discontinuity: keep the engine
+                    # and session (B02 D-2). The old reading stays withheld and
+                    # only genuinely new evidence can mint a new lease.
+                    with self.writer:
+                        self._set(dict(mode=self.mode,status="awaiting_new_observation",bundle=None))
                 return
             new_bars=len(rows)>len(self.prefix) or not self.prefix
             if self.background and not diagnostic_only and not new_bars and self.strategy_busy() \
-                    and not self._refresh_preempts():
+                    and not self._refresh_preempts() \
+                    and self._current_context().get("bundle") is not None:
                 # Preview-only change while the strategy is computing: keep the
                 # current envelope on its ORIGINAL lease (no renewal), process later.
+                # Only while that envelope is still current: once its lease has
+                # passed (or it is absent) nothing is being protected, so the new
+                # evidence must publish fresh independent context instead of waiting
+                # for a strategy job that can no longer publish (B02 D-1).
                 self.stats["skipped_busy"]+=1
                 return
             if not diagnostic_only:
@@ -577,7 +600,7 @@ class Orchestrator:
                     max(filter(None,(prior_completed,completed_open)),default=None),
                     max(filter(None,(prior_preview,preview_receipt)),default=None))
             # Captured before the "updating" relabel below (B02 stage decision).
-            prior_envelope=self.publication.get()
+            prior_envelope=self._current_context()
             with self.writer: self.publication.updating(self.mode)
             counts=range(len(self.prefix)+1,len(rows)+1) if self.prefix else [len(rows)]
             if len(rows)==len(self.prefix): counts=[len(rows)]
