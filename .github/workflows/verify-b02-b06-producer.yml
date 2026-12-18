@@ -1,7 +1,7 @@
 name: Verify B02-B06 disabled producer seam
 on:
-  pull_request:
-    branches: [integration/mvp1-synthetic]
+  push:
+    branches: [feat/b02-b06-synthetic-producer]
     paths:
       - 'preparation/b06_a/**'
       - '.github/workflows/verify-b02-b06-producer.yml'
@@ -9,7 +9,7 @@ permissions:
   contents: read
 jobs:
   synthetic-producer:
-    if: github.head_ref == 'feat/b02-b06-synthetic-producer' && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.ref == 'refs/heads/feat/b02-b06-synthetic-producer' && github.repository == 'jenozu/trade-alerts'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
