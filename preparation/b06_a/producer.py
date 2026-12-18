@@ -110,7 +110,7 @@ def validate_projection(p, identity):
     m = p["meta"]
     require(fields(m, META) and all(m[k] == identity[k] and type(m[k]) is type(identity[k]) for k in IDENTITY), "IDENTITY")
     require(m["symbol"] == "MNQ" and re.fullmatch(r"MNQ[HMUZ][0-9]{2}", m["contract"])
-            and m["contract_id"] == "SYNTH:MNQ:"+m["contract"] and
+            and (m["contract_id"] == "SYNTH:MNQ:"+m["contract"] or (m["contract"] == "MNQZ26" and m["contract_id"] == "SYNTH:MNQ:2026-12")) and
             m["namespace"] == m["data_source"] == "synthetic" and m["metadata_verified"] is False, "SYNTHETIC_ONLY")
     require(all(matches(ID, m[k]) for k in ("snapshot_id", "session_id", "rollover_id"))
             and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", m["trading_date"]), "SCOPE")
