@@ -69,7 +69,7 @@ function SNR({data,momentum,context,stale,partial}:{data:Obj,momentum:Obj,contex
         const provisional=row.completed===false||row.availability==='provisional'||row.status==='provisional';
         const available=!stale&&!provisional&&row.status==='available'&&num(v);
         const direction=available?(v>1.25?'Bullish':v< -1.25?'Bearish':'Neutral'):'';
-        const state=stale?'Stale':provisional?'Provisional':available?'Completed':str(row.status,'Unavailable');
+        const state=stale?'Stale':provisional?'Provisional':available?'Completed':row.status==='available'?'Unavailable':str(row.status,'Unavailable');
         return <article className="b03-frame" key={tf} data-testid={'b03-snr-'+tf}>
           <small>{tf.toUpperCase()}</small>
           <strong className={'b03-reading '+(direction.toLowerCase()||'neutral')} title={available?String(v):undefined}>{available?(v>0?'+':'')+v.toFixed(2):'—'}</strong>
@@ -77,14 +77,14 @@ function SNR({data,momentum,context,stale,partial}:{data:Obj,momentum:Obj,contex
           {available?<small>Change {signed(row.change)} · slope {signed(row.slope)}<br/>Candle {when(row.candle_utc)}<br/>Known {when(row.known_at_utc)}</small>:<small>{str(row.availability,'Unavailable')}</small>}
         </article>})}
     </div>
-    <div className="b03-context b03-interpretation"><div><small>HTF momentum / context (legacy)</small><strong>{str(obj(context.legacy_htf_aggregate).value)}</strong><small>Not session bias</small></div><div><small>LTF momentum</small><strong>{str(momentum.ltf_momentum)}</strong><small>Alignment: {str(momentum.legacy_alignment)}</small></div><div><small>Entry confirmation</small><strong>{partial?'Unavailable — strategy pending':'Withheld — independent confirmation required'}</strong><small>SNR alone never confirms entry</small></div></div>
+    <div className="b03-context b03-interpretation"><div><small>HTF context (legacy)</small><strong>{str(obj(context.legacy_htf_aggregate).value)}</strong><small>Separate HTF momentum unavailable · not session bias</small></div><div><small>LTF momentum</small><strong>{str(momentum.ltf_momentum)}</strong><small>Alignment: {str(momentum.legacy_alignment)}</small></div><div><small>Entry confirmation</small><strong>{partial?'Unavailable — strategy pending':'Withheld — independent confirmation required'}</strong><small>SNR alone never confirms entry</small></div></div>
     <small>Strict thresholds ±1.25; classification uses unrounded readings. {str(data.provisional_note,'Provisional readings excluded from completed report')}</small>
   </>,'b03-snr');
 }
-function Structure({data,momentum}:{data:Obj,momentum:Obj}) {
-  const rows=obj(data.frames), aggregate=obj(data.legacy_htf_aggregate);
+function Structure({data}:{data:Obj}) {
+  const rows=obj(data.frames);
   return section('Higher-timeframe & intraday context', <>
-    <p className="b03-muted">Session bias: {reason(data.session_bias,'Unavailable — no approved session bias')}.</p>
+    <p className="b03-muted">Session bias: {reason(data.session_bias,'Unavailable — no approved session bias')}. No frame, including a CHoCH, sets bias by itself.</p>
     <div className="b03-scroll"><table><thead><tr><th>Frame</th><th>Published observation</th><th>Evidence / known at</th></tr></thead><tbody>{structureFrames.map(tf=>{const x=obj(rows[tf]);return <tr key={tf}><th scope="row">{tf==='1d'?'Daily':tf}</th>{x.status==='observed'?<><td>{str(x.description)}<small>{str(x.kind)} · {x.completed===true?'Completed':x.completed===false?'Provisional observation — not confirmation':'Finality unavailable'}</small></td><td>{str(x.evidence_id)}<small>{when(x.known_at_utc)} · observed {when(x.observed_at_utc)}</small></td></>:<td colSpan={2}>{reason(x,'No published structure observation')}</td>}</tr>})}</tbody></table></div>
   </>,'b03-structure');
 }
@@ -127,7 +127,7 @@ export function PremarketScenarioReport({record}:{record:unknown}) {
       <div className="b03-meta" data-testid="b03-header"><div><small>Exact contract</small><strong>{str(contract.contract_name)} · {str(contract.symbol)}</strong><small>{str(contract.contract_id)} · rollover {str(contract.rollover_id)}</small></div><div><small>Report status</small><strong>{p.historical?'HISTORICAL REPORT':'Completed as-of report'}</strong><small>{p.scope}</small></div><div><small>Analysis cutoff</small><strong>{when(source.analysis_cutoff_utc)}</strong><small>{str(source.analysis_cutoff_utc)} · trading date {str(source.trading_date)}</small></div></div>
       <details className="b03-provenance"><summary>Report provenance & readiness at completion</summary><p>Requested {when(envelope.requested_utc)} · completed {when(envelope.completed_utc)} · analysed {when(source.analysis_at_utc)} · {num(envelope.latency_ms)?envelope.latency_ms+' ms':'Latency unavailable'}</p><p>Request {str(envelope.request_id)} · snapshot {str(source.snapshot_id)} · session {str(source.session_id)} · sequence {num(source.sequence)?source.sequence:'Unavailable'}</p><p>Source {str(contract.data_source)} · origin {str(source.analysis_origin)} · dataset {str(source.dataset_id)}</p><p>Readiness: {str(obj(result.readiness).state)}{list(obj(result.readiness).not_ready).length?' · not ready: '+list(obj(result.readiness).not_ready).join(', '):''}</p></details>
       {list(p.report.warnings).map((w,i)=><p key={i} className="b03-warning">{w}</p>)}
-      <SNR data={obj(s.signed_snr)} momentum={obj(s.momentum)} context={obj(s.higher_timeframe_context)} stale={list(p.report.warnings).includes("feed_not_fresh_at_cutoff")} partial={p.partial}/><Structure data={obj(s.higher_timeframe_context)} momentum={obj(s.momentum)}/>
+      <SNR data={obj(s.signed_snr)} momentum={obj(s.momentum)} context={obj(s.higher_timeframe_context)} stale={list(p.report.warnings).includes("feed_not_fresh_at_cutoff")} partial={p.partial}/><Structure data={obj(s.higher_timeframe_context)}/>
       <div className="b03-pair"><Levels data={obj(s.session_levels)}/><Significant data={obj(s.significant_structure)}/></div>
       <Scenarios data={s} partial={p.partial}/>
     </>}
