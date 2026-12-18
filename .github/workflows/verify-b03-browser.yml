@@ -1,8 +1,9 @@
 name: Verify B03 isolated browser
 on:
   pull_request:
-    branches: [feat/b03-scenario-report-wired]
+    branches: [feat/b03-scenario-report-wired, feat/b03-premarket-dashboard]
     paths:
+      - 'dashboard/package-lock.json'
       - 'dashboard/src/b03/**'
       - 'dashboard/b03-preview/**'
       - '.github/workflows/verify-b03-browser.yml'
@@ -10,7 +11,7 @@ permissions:
   contents: read
 jobs:
   browser:
-    if: github.head_ref == 'feat/b03-premarket-dashboard' && github.event.pull_request.head.repo.full_name == github.repository
+    if: (github.head_ref == 'feat/b03-premarket-dashboard' || github.head_ref == 'fix/b03-reproducible-install') && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -27,7 +28,7 @@ jobs:
       - run: python dashboard/b03-preview/generate_cases.py
       - working-directory: dashboard
         run: |
-          npm install
+          npm ci
           npm run build
           npx playwright install --with-deps chromium
           npx playwright test --config b03-preview/playwright.config.ts
