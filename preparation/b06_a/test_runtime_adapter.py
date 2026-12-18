@@ -10,7 +10,7 @@ import unittest
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, utils
 from dashboard.context_fixtures import build_context_fixture
-from preparation.b06_a.runtime_adapter import identity_for, ms, project_frozen
+from preparation.b06_a.runtime_adapter import identity_for, ms, project_frozen, ContextualProjectionBridge
 from preparation.b06_a.producer import SyntheticProducer, encoded, mac, token
 
 AUD = "chrome-extension://" + "a"*32
@@ -147,6 +147,58 @@ class Integration(unittest.TestCase):
             value["publication_issued_utc"])+timedelta(seconds=1)).isoformat()
         with self.assertRaisesRegex(ValueError,"ORIGINAL_LEASE"):
             project_frozen(bad,original=orig,now_ms=at+100)
+
+
+    def test_runtime_invalidation_callback_is_synchronous_and_never_renews(self):
+        from datetime import datetime
+        from threading import RLock
+        value, original, at = canonical_context()
+        identity = identity_for(value["bundle"]["snapshot"])
+        producer, clock, exchange = paired_producer(identity, at)
+        class PublicationStub:
+            def __init__(self):
+                self.value = deepcopy(value)
+                self.issued_utc = datetime.fromisoformat(value["publication_issued_utc"])
+                self.expires_utc = datetime.fromisoformat(value["publication_expires_utc"])
+                self.at = 1.0
+                self.lease = 20
+            def get(self): return deepcopy(self.value)
+            def set(self, v): self.value = deepcopy(v)
+        class RuntimeStub:
+            mode = "synthetic"
+            writer = RLock()
+            def __init__(self):
+                self.publication = PublicationStub()
+                self.on_publish = lambda v: None
+        runtime = RuntimeStub()
+        bridge = ContextualProjectionBridge(runtime, producer, clock_ms=lambda:clock["w"])
+        self.assertTrue(bridge.attach())
+        current, _ = exchange("hook-current")
+        self.assertTrue(current["context_current"])
+        event = current["publication_event_seq"]
+        self.assertTrue(bridge.capture())
+        repeat, _ = exchange("hook-repeat")
+        self.assertEqual(repeat["publication_event_seq"], event)
+        self.assertEqual(repeat["meta"], current["meta"])
+        with runtime.writer:
+            runtime.publication.set(dict(mode="synthetic", status="feed_unhealthy", bundle=None))
+            runtime.on_publish(runtime.publication.get())
+        blocked, _ = exchange("hook-blocked")
+        self.assertFalse(blocked["context_current"])
+        self.assertNotIn("payload", blocked)
+        self.assertGreater(blocked["publication_event_seq"], event)
+
+    def test_persisted_runtime_vectors_are_reproducible_and_node_verified(self):
+        from preparation.b06_a.make_runtime_vectors import build
+        stored = json.loads(Path(__file__).with_name("runtime_vectors.json").read_text())
+        generated = build()
+        def unsigned(v):
+            if isinstance(v, dict):
+                return {k: unsigned(x) for k, x in v.items() if k != "signature"}
+            return [unsigned(x) for x in v] if isinstance(v, list) else v
+        self.assertEqual(unsigned(stored), unsigned(generated))
+        subprocess.run(["node", str(Path(__file__).with_name("verify_runtime_vectors.mjs"))],
+                       check=True)
 
 
 if __name__ == "__main__":
