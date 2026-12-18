@@ -1,0 +1,366 @@
+{
+  "identity": {
+    "contract": "MNQZ26",
+    "contract_id": "SYNTH:MNQ:2026-12",
+    "data_source": "synthetic",
+    "metadata_verified": false,
+    "namespace": "synthetic",
+    "rollover_id": "synthetic-2026-12",
+    "session_id": "synthetic:example",
+    "symbol": "MNQ",
+    "trading_date": "2026-12-10"
+  },
+  "key_id": "5cd252fb0ce8932436faf8ccd1040981b89ee4ad6b9fe9e2a2b7e71aacb27cd3",
+  "negative_projection": {
+    "expired": "EXPIRED",
+    "historical": "NOT_CURRENT_CONTEXT",
+    "stale": "STALE_CONTEXT",
+    "wrong_stage": "CONTEXT_REVISION"
+  },
+  "note": "PUBLIC TEST-ONLY scalar 1, synthetic MNQZ26, no transport or market data",
+  "origin": {
+    "runtime": "663ac523c49615f391dcf15cf71307d51e0a98a2",
+    "standalone_producer": "e8d8a266d093abe76b4a20da5f263b404dd74edb"
+  },
+  "positive_and_signed_negative": [
+    {
+      "name": "current",
+      "now": 1796912880100,
+      "request_wire": "{\"audience\":\"chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"auth\":\"4612ebb2d1703582da72c44b3ec15c2b0d307682f580fa8fc4419ac780760a08\",\"identity\":{\"contract\":\"MNQZ26\",\"contract_id\":\"SYNTH:MNQ:2026-12\",\"data_source\":\"synthetic\",\"metadata_verified\":false,\"namespace\":\"synthetic\",\"rollover_id\":\"synthetic-2026-12\",\"session_id\":\"synthetic:example\",\"symbol\":\"MNQ\",\"trading_date\":\"2026-12-10\"},\"instance_id\":\"instance:runtime:vector:1\",\"nonce\":\"request-runtime-current000000000\",\"operation\":\"projection\",\"purpose\":\"b06-fixture-request-v1\",\"target\":null}",
+      "response": {
+        "audience": "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "context_current": true,
+        "instance_id": "instance:runtime:vector:1",
+        "issuer": "synthetic-assistant",
+        "key_id": "5cd252fb0ce8932436faf8ccd1040981b89ee4ad6b9fe9e2a2b7e71aacb27cd3",
+        "meta": {
+          "analysisAt": 1796912880000,
+          "asOf": 1796912880000,
+          "completedAt": 1796912880000,
+          "completedExpiresAt": 1796912970000,
+          "contract": "MNQZ26",
+          "contract_id": "SYNTH:MNQ:2026-12",
+          "data_source": "synthetic",
+          "digest": "17b0b88814e5e5bf76b158fc8ae4f280fc13aa5816876adb8188f6bd2b3a2bbd",
+          "issuedAt": 1796912880000,
+          "metadata_verified": false,
+          "namespace": "synthetic",
+          "originalExpiresAt": 1796912900000,
+          "providerExpiresAt": 1796912970000,
+          "providerObservedAt": 1796912880000,
+          "publishedAt": 1796912880100,
+          "revision": 0,
+          "rollover_id": "synthetic-2026-12",
+          "sequence": 1,
+          "serverLeaseExpiresAt": 1796912900000,
+          "session_id": "synthetic:example",
+          "snapshot_id": "synthetic:context:developing",
+          "supersedes_id": null,
+          "symbol": "MNQ",
+          "trading_date": "2026-12-10"
+        },
+        "payload": {
+          "contract": "MNQZ26",
+          "expiresAt": 1796912900000,
+          "issuedAt": 1796912880000,
+          "lines": [
+            {
+              "category": "prior-day",
+              "color": "#d4af37",
+              "id": "drawing:568ecefc5cb45b80ece90121",
+              "label": "pdh",
+              "price": 20060,
+              "style": 0,
+              "width": 2
+            },
+            {
+              "category": "prior-day",
+              "color": "#d4af37",
+              "id": "drawing:f1834a7e84c9f117a56cd51c",
+              "label": "pdl",
+              "price": 20040,
+              "style": 0,
+              "width": 2
+            },
+            {
+              "category": "london",
+              "color": "#d4af37",
+              "id": "drawing:ec809dff8ebb1a9decafe0b7",
+              "label": "london_high",
+              "price": 20060,
+              "style": 0,
+              "width": 2
+            },
+            {
+              "category": "london",
+              "color": "#d4af37",
+              "id": "drawing:b9b927abc8cd4ed4b32fde96",
+              "label": "london_low",
+              "price": 20040,
+              "style": 0,
+              "width": 2
+            },
+            {
+              "category": "overnight",
+              "color": "#d4af37",
+              "id": "drawing:e066acad4220c76c7fb6d17b",
+              "label": "overnight_high developing",
+              "price": 20060,
+              "style": 2,
+              "width": 2
+            },
+            {
+              "category": "overnight",
+              "color": "#d4af37",
+              "id": "drawing:051f5a8b8f890ab7ff56cf82",
+              "label": "overnight_low developing",
+              "price": 20040,
+              "style": 2,
+              "width": 2
+            },
+            {
+              "category": "premarket",
+              "color": "#d4af37",
+              "id": "drawing:3d54e62dbabc02c3568b7da7",
+              "label": "pmh developing",
+              "price": 20060,
+              "style": 2,
+              "width": 2
+            },
+            {
+              "category": "premarket",
+              "color": "#d4af37",
+              "id": "drawing:b8fe1bcaa8aa0d9c3ad83d1b",
+              "label": "pml developing",
+              "price": 20040,
+              "style": 2,
+              "width": 2
+            }
+          ],
+          "source": "synthetic",
+          "version": 1
+        },
+        "publication_event_seq": 1,
+        "purpose": "current_contextual_projection",
+        "readiness": "context_ready_analysis_pending",
+        "reason": "current",
+        "request_nonce": "request-runtime-current000000000",
+        "response": {
+          "at": 1796912880100,
+          "expiresAt": 1796912881100
+        },
+        "schema_version": 2,
+        "signature": "sotgDJt7KUC+6ondrYTI1eQe0YFX9wROi6u3dwdSoFyplgdaZuJVnIaiMm8VkuwS/74MkKTj7zsN6ZoqdV/eOw==",
+        "states": {
+          "drawing:051f5a8b8f890ab7ff56cf82": "developing",
+          "drawing:3d54e62dbabc02c3568b7da7": "developing",
+          "drawing:568ecefc5cb45b80ece90121": "final",
+          "drawing:b8fe1bcaa8aa0d9c3ad83d1b": "developing",
+          "drawing:b9b927abc8cd4ed4b32fde96": "final",
+          "drawing:e066acad4220c76c7fb6d17b": "developing",
+          "drawing:ec809dff8ebb1a9decafe0b7": "final",
+          "drawing:f1834a7e84c9f117a56cd51c": "final"
+        },
+        "unavailable": [
+          "support",
+          "resistance",
+          "liquidity"
+        ],
+        "unsupported_zones": []
+      }
+    },
+    {
+      "name": "recheck",
+      "now": 1796912880110,
+      "request_wire": "{\"audience\":\"chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"auth\":\"cf1510c2fa9e1c694fbe99ee255769afdd3eb28baf206ee0797176a9c293029a\",\"identity\":{\"contract\":\"MNQZ26\",\"contract_id\":\"SYNTH:MNQ:2026-12\",\"data_source\":\"synthetic\",\"metadata_verified\":false,\"namespace\":\"synthetic\",\"rollover_id\":\"synthetic-2026-12\",\"session_id\":\"synthetic:example\",\"symbol\":\"MNQ\",\"trading_date\":\"2026-12-10\"},\"instance_id\":\"instance:runtime:vector:1\",\"nonce\":\"request-runtime-recheck000000000\",\"operation\":\"currentness\",\"purpose\":\"b06-fixture-request-v1\",\"target\":{\"digest\":\"17b0b88814e5e5bf76b158fc8ae4f280fc13aa5816876adb8188f6bd2b3a2bbd\",\"event\":1,\"snapshot_id\":\"synthetic:context:developing\"}}",
+      "response": {
+        "audience": "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "context_current": true,
+        "instance_id": "instance:runtime:vector:1",
+        "issuer": "synthetic-assistant",
+        "key_id": "5cd252fb0ce8932436faf8ccd1040981b89ee4ad6b9fe9e2a2b7e71aacb27cd3",
+        "meta": {
+          "analysisAt": 1796912880000,
+          "asOf": 1796912880000,
+          "completedAt": 1796912880000,
+          "completedExpiresAt": 1796912970000,
+          "contract": "MNQZ26",
+          "contract_id": "SYNTH:MNQ:2026-12",
+          "data_source": "synthetic",
+          "digest": "17b0b88814e5e5bf76b158fc8ae4f280fc13aa5816876adb8188f6bd2b3a2bbd",
+          "issuedAt": 1796912880000,
+          "metadata_verified": false,
+          "namespace": "synthetic",
+          "originalExpiresAt": 1796912900000,
+          "providerExpiresAt": 1796912970000,
+          "providerObservedAt": 1796912880000,
+          "publishedAt": 1796912880100,
+          "revision": 0,
+          "rollover_id": "synthetic-2026-12",
+          "sequence": 1,
+          "serverLeaseExpiresAt": 1796912900000,
+          "session_id": "synthetic:example",
+          "snapshot_id": "synthetic:context:developing",
+          "supersedes_id": null,
+          "symbol": "MNQ",
+          "trading_date": "2026-12-10"
+        },
+        "payload": {
+          "contract": "MNQZ26",
+          "expiresAt": 1796912900000,
+          "issuedAt": 1796912880000,
+          "lines": [
+            {
+              "category": "prior-day",
+              "color": "#d4af37",
+              "id": "drawing:568ecefc5cb45b80ece90121",
+              "label": "pdh",
+              "price": 20060,
+              "style": 0,
+              "width": 2
+            },
+            {
+              "category": "prior-day",
+              "color": "#d4af37",
+              "id": "drawing:f1834a7e84c9f117a56cd51c",
+              "label": "pdl",
+              "price": 20040,
+              "style": 0,
+              "width": 2
+            },
+            {
+              "category": "london",
+              "color": "#d4af37",
+              "id": "drawing:ec809dff8ebb1a9decafe0b7",
+              "label": "london_high",
+              "price": 20060,
+              "style": 0,
+              "width": 2
+            },
+            {
+              "category": "london",
+              "color": "#d4af37",
+              "id": "drawing:b9b927abc8cd4ed4b32fde96",
+              "label": "london_low",
+              "price": 20040,
+              "style": 0,
+              "width": 2
+            },
+            {
+              "category": "overnight",
+              "color": "#d4af37",
+              "id": "drawing:e066acad4220c76c7fb6d17b",
+              "label": "overnight_high developing",
+              "price": 20060,
+              "style": 2,
+              "width": 2
+            },
+            {
+              "category": "overnight",
+              "color": "#d4af37",
+              "id": "drawing:051f5a8b8f890ab7ff56cf82",
+              "label": "overnight_low developing",
+              "price": 20040,
+              "style": 2,
+              "width": 2
+            },
+            {
+              "category": "premarket",
+              "color": "#d4af37",
+              "id": "drawing:3d54e62dbabc02c3568b7da7",
+              "label": "pmh developing",
+              "price": 20060,
+              "style": 2,
+              "width": 2
+            },
+            {
+              "category": "premarket",
+              "color": "#d4af37",
+              "id": "drawing:b8fe1bcaa8aa0d9c3ad83d1b",
+              "label": "pml developing",
+              "price": 20040,
+              "style": 2,
+              "width": 2
+            }
+          ],
+          "source": "synthetic",
+          "version": 1
+        },
+        "publication_event_seq": 1,
+        "purpose": "current_contextual_projection",
+        "readiness": "context_ready_analysis_pending",
+        "reason": "current",
+        "request_nonce": "request-runtime-recheck000000000",
+        "response": {
+          "at": 1796912880110,
+          "expiresAt": 1796912881110
+        },
+        "schema_version": 2,
+        "signature": "Zrk6iZJbnh4/deiGArIk8I9E3HH1dyoaoPpxMIz9TO65v0Gshln/+Pur5N/o/a0w/FFeELnyz7BKQUYBEfa55A==",
+        "states": {
+          "drawing:051f5a8b8f890ab7ff56cf82": "developing",
+          "drawing:3d54e62dbabc02c3568b7da7": "developing",
+          "drawing:568ecefc5cb45b80ece90121": "final",
+          "drawing:b8fe1bcaa8aa0d9c3ad83d1b": "developing",
+          "drawing:b9b927abc8cd4ed4b32fde96": "final",
+          "drawing:e066acad4220c76c7fb6d17b": "developing",
+          "drawing:ec809dff8ebb1a9decafe0b7": "final",
+          "drawing:f1834a7e84c9f117a56cd51c": "final"
+        },
+        "unavailable": [
+          "support",
+          "resistance",
+          "liquidity"
+        ],
+        "unsupported_zones": []
+      }
+    },
+    {
+      "name": "superseded",
+      "now": 1796912880110,
+      "request_wire": "{\"audience\":\"chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"auth\":\"ff123a6f4a29a947145edcf560bf989ce5a306a1cef979249d6e966e5f410cb8\",\"identity\":{\"contract\":\"MNQZ26\",\"contract_id\":\"SYNTH:MNQ:2026-12\",\"data_source\":\"synthetic\",\"metadata_verified\":false,\"namespace\":\"synthetic\",\"rollover_id\":\"synthetic-2026-12\",\"session_id\":\"synthetic:example\",\"symbol\":\"MNQ\",\"trading_date\":\"2026-12-10\"},\"instance_id\":\"instance:runtime:vector:1\",\"nonce\":\"request-runtime-superseded000000\",\"operation\":\"currentness\",\"purpose\":\"b06-fixture-request-v1\",\"target\":{\"digest\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"event\":1,\"snapshot_id\":\"synthetic:context:developing\"}}",
+      "response": {
+        "audience": "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "context_current": false,
+        "instance_id": "instance:runtime:vector:1",
+        "issuer": "synthetic-assistant",
+        "key_id": "5cd252fb0ce8932436faf8ccd1040981b89ee4ad6b9fe9e2a2b7e71aacb27cd3",
+        "publication_event_seq": 1,
+        "purpose": "current_contextual_projection",
+        "reason": "superseded",
+        "request_nonce": "request-runtime-superseded000000",
+        "response": {
+          "at": 1796912880110,
+          "expiresAt": 1796912881110
+        },
+        "schema_version": 2,
+        "signature": "SuvITtcmt10EQsvLqIG1dYhEbup5FpLh7JTCdS0NpeaIGUbRkW3KTNAiwaYX02cXql29TOy5nhWEKV4Q0kGidA=="
+      }
+    },
+    {
+      "name": "invalidated",
+      "now": 1796912880110,
+      "request_wire": "{\"audience\":\"chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"auth\":\"825a6abff60099e16b3877f1a6580b239e70b0fe0e210b0c4359b041841c0847\",\"identity\":{\"contract\":\"MNQZ26\",\"contract_id\":\"SYNTH:MNQ:2026-12\",\"data_source\":\"synthetic\",\"metadata_verified\":false,\"namespace\":\"synthetic\",\"rollover_id\":\"synthetic-2026-12\",\"session_id\":\"synthetic:example\",\"symbol\":\"MNQ\",\"trading_date\":\"2026-12-10\"},\"instance_id\":\"instance:runtime:vector:1\",\"nonce\":\"request-runtime-invalidated00000\",\"operation\":\"currentness\",\"purpose\":\"b06-fixture-request-v1\",\"target\":{\"digest\":\"17b0b88814e5e5bf76b158fc8ae4f280fc13aa5816876adb8188f6bd2b3a2bbd\",\"event\":1,\"snapshot_id\":\"synthetic:context:developing\"}}",
+      "response": {
+        "audience": "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "context_current": false,
+        "instance_id": "instance:runtime:vector:1",
+        "issuer": "synthetic-assistant",
+        "key_id": "5cd252fb0ce8932436faf8ccd1040981b89ee4ad6b9fe9e2a2b7e71aacb27cd3",
+        "publication_event_seq": 2,
+        "purpose": "current_contextual_projection",
+        "reason": "invalidated",
+        "request_nonce": "request-runtime-invalidated00000",
+        "response": {
+          "at": 1796912880110,
+          "expiresAt": 1796912881110
+        },
+        "schema_version": 2,
+        "signature": "1qsv2Ryz8X2fL+kAFL2spc3u9QDkTrZz+cGxlxDc1FRuKkf+xkvElX0ULk9jDyV897RG7WyaP7P7aBc+UvNndQ=="
+      }
+    }
+  ],
+  "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaxfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpZP40Li/hp/m47n60p8D54WK84zV2sxXs7LtkBoN79R9Q==",
+  "purpose": "current_contextual_projection",
+  "schema_version": 2
+}
