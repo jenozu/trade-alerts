@@ -25,7 +25,7 @@ from datetime import datetime
 from src.live_contracts import recorded_close
 
 def snr(tf, value):
-    opens = {"1m":"14:27", "5m":"14:20", "15m":"14:00", "30m":"13:30", "1h":"13:00", "4h":"09:00"}
+    opens = {"1m":"14:27", "5m":"14:20", "15m":"14:00", "30m":"13:30", "1h":"13:00", "4h":"07:00"}
     candle = datetime.fromisoformat(f"2026-12-10T{opens[tf]}:00+00:00")
     known = recorded_close(tf, candle)
     assert known <= datetime.fromisoformat(CUT)
