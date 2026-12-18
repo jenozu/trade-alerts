@@ -16,8 +16,20 @@ from src.premarket_scenario_wiring import report_from_publication
 from src.live_first_analysis import CONTEXT_FIRST_WARNING, is_context_first
 
 H = runpy.run_path(str(ROOT / "tests/test_premarket_scenario_report.py"))
-snapshot, snr, ev, b01, sidecar = (H[k] for k in ("snapshot", "snr", "ev", "b01", "sidecar"))
+snapshot, fixture_snr, ev, b01, sidecar = (H[k] for k in ("snapshot", "snr", "ev", "b01", "sidecar"))
 CUT = H["CUT"]
+
+# Each synthetic reading must be a completed candle at the frozen cutoff.
+# Use the canonical close calculation, including the 4h session convention.
+from datetime import datetime
+from src.live_contracts import recorded_close
+
+def snr(tf, value):
+    opens = {"1m":"14:27", "5m":"14:20", "15m":"14:00", "30m":"13:30", "1h":"13:00", "4h":"09:00"}
+    candle = datetime.fromisoformat(f"2026-12-10T{opens[tf]}:00+00:00")
+    known = recorded_close(tf, candle)
+    assert known <= datetime.fromisoformat(CUT)
+    return fixture_snr(tf, value, candle.isoformat(), known.isoformat())
 
 def envelope(s, *, partial=False, historical=False, bad=None):
     sc = sidecar(s)
