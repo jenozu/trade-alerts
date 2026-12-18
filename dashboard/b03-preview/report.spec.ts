@@ -1,0 +1,76 @@
+import {expect,test} from '@playwright/test';
+const open=async(page:import('@playwright/test').Page,name:string)=>{
+  await page.goto('/b03-preview/?case='+name);
+  const panel=page.getByRole('region',{name:'Premarket scenario report',exact:true});
+  await expect(panel).toBeVisible();
+  await expect(panel).toContainText('Informational as-of · never actionable');
+  await expect(panel.getByRole('button')).toHaveCount(0);
+  await expect(panel.getByRole('link')).toHaveCount(0);
+  return panel;
+};
+test('full: exact contract, six signed rows, eight level slots, contextual evidence',async({page})=>{
+  const p=await open(page,'full');
+  await expect(p.getByTestId('b03-header')).toContainText('SYNTH:MNQ:2026-12');
+  await expect(p.getByTestId('b03-header')).toContainText('Full analysis at completion');
+  await expect(p.getByTestId('b03-header')).toContainText('09:28:00 ET');
+  await expect(p.locator('[data-testid^="b03-snr-"]')).toHaveCount(6);
+  await expect(p.locator('[data-testid^="b03-level-"]')).toHaveCount(8);
+  await expect(p.getByTestId('b03-snr-5m')).toContainText('+1.2500001');
+  await expect(p.getByTestId('b03-snr-5m')).toContainText('bullish');
+  await expect(p.getByTestId('b03-snr-15m')).toContainText('neutral');
+  await expect(p.getByTestId('b03-snr-30m')).toContainText('neutral');
+  await expect(p.getByTestId('b03-snr-4h')).toContainText('-1.2500001');
+  await expect(p.getByTestId('b03-structure')).toContainText('bearish CHoCH');
+  await expect(p.getByTestId('b03-structure')).toContainText('no frame, including a CHoCH, sets bias');
+  await expect(p.getByTestId('b03-level-pdh')).toContainText('20,100.00');
+  await expect(p.getByTestId('b03-level-pmh')).toContainText('developing');
+  await expect(p.getByTestId('b03-level-london_high')).toContainText('missing_completed_minutes');
+  await expect(p.getByTestId('b03-significant')).toContainText('invalidated');
+  await expect(p.getByTestId('b03-significant')).toContainText('Evaluated selection — none');
+  const sc=p.getByTestId('b03-scenarios');
+  await expect(sc).toContainText('continuation');await expect(sc).toContainText('reversal');
+  await expect(sc).toContainText('Distinct subsequent micro BOS');await expect(sc).toContainText('Qualifying MSS');
+  await expect(sc).toContainText('policy pending');await expect(sc).toContainText('invalidation criteria pending owner definition');
+  await expect(sc).not.toContainText(/More likely|Less likely|ENTRY VALID|stop_loss|entry_zone/);
+  await p.getByText('Report provenance & readiness at completion').click();
+  await expect(p).toContainText('synthetic:example:2');
+});
+test('partial and historical keep context, no scenario hypothesis, frozen scope',async({page})=>{
+  for(const name of ['partial','historical']){
+    const p=await open(page,name);
+    await expect(p.getByTestId('b03-header')).toContainText('Partial — independent context');
+    await expect(p.getByTestId('b03-level-pdh')).toContainText('20,100.00');
+    await expect(p.getByTestId('b03-snr-4h')).toContainText('UNAVAILABLE');
+    await expect(p.getByTestId('b03-significant')).toContainText('no_authorized_selection');
+    await expect(p.getByTestId('b03-scenarios')).toContainText('scenario hypotheses unavailable in partial report');
+    await expect(p.getByTestId('b03-scenarios').locator('article')).toHaveCount(0);
+    if(name==='historical')await expect(p.getByTestId('b03-header')).toContainText('HISTORICAL REPORT');
+  }
+});
+test('independent withholding does not erase unrelated valid context',async({page})=>{
+  let p=await open(page,'missing-window');
+  await expect(p.getByTestId('b03-level-pdh')).toContainText('readiness_window_missing');
+  await expect(p.getByTestId('b03-level-pdh')).not.toContainText('20,100.00');
+  await expect(p.getByTestId('b03-level-pmh')).toContainText('developing');
+  p=await open(page,'disagreement');
+  await expect(p.getByTestId('b03-snr-5m')).toContainText('WITHHELD');
+  await expect(p.getByTestId('b03-snr-5m')).not.toContainText('+1.2500001');
+  await expect(p.getByTestId('b03-snr-1m')).toContainText('-2');
+});
+test('invalid envelopes and unavailable report fail closed',async({page})=>{
+  for(const [name,reason] of [['missing-producer','producer_fields_missing'],['wrong-contract','wrong_contract'],['mismatch','identity'],['actionable','Informational report contract'],['pending','pending'],['failed','synthetic deadline elapsed']]){
+    const p=await open(page,name);
+    await expect(p.getByTestId('b03-unavailable')).toContainText(reason);
+    await expect(p.getByTestId('b03-snr')).toHaveCount(0);
+    await expect(p.getByTestId('b03-levels')).toHaveCount(0);
+  }
+});
+test('narrow viewport avoids page overflow and no network beyond fixture and local modules',async({page})=>{
+  const nonlocal:string[]=[];
+  page.on('request',r=>{if(!r.url().startsWith('http://127.0.0.1:4183/'))nonlocal.push(r.url())});
+  await page.setViewportSize({width:390,height:844});
+  const p=await open(page,'full');
+  await expect(p.getByTestId('b03-scenarios')).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  expect(nonlocal).toEqual([]);
+});

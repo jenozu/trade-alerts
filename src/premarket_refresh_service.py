@@ -25,6 +25,12 @@ and observed context published before the full strategy finished) is labelled
 analysis and stays non-actionable like every report. A later full-strategy
 revision does not change a completed report.
 
+B03: on completion a scenario report (``scenario_report``) is built once from
+that exact completing publication (snapshot, contextual sidecar, warmup SNR,
+explicit expired/provisional flags) and frozen with the record. It is an
+informational as-of report, never actionable, never rebuilt, never renews a
+lease, and is exposed with ``historical=True`` once a newer report completes.
+
 Reports are informational, timestamped as-of results and are always
 non-actionable (``actionable`` is constant ``False``). They never carry a
 "current" market status: current status belongs only to the independent
@@ -35,6 +41,7 @@ an expired report can never be revived.
 from __future__ import annotations
 
 from collections import OrderedDict
+from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from threading import Lock
 from typing import Any, Callable, Mapping
@@ -43,6 +50,7 @@ from uuid import uuid4
 from src.live_contracts import (ContractError, identity, utc, validate_snapshot,
                                 validate_snapshot_sequence)
 from src.live_first_analysis import is_context_first
+from src.premarket_scenario_wiring import report_from_publication
 
 DEFAULT_TIMEOUT_SECONDS = 30.0
 MAX_RESULTS = 50
@@ -95,7 +103,7 @@ class PremarketRefresh:
                 status="pending", requested_utc=_iso(now),
                 deadline_utc=_iso(now + self._timeout), completed_utc=None, latency_ms=None,
                 baseline_snapshot_id=baseline.get("snapshot_id") if baseline else None,
-                result=None, failure=None, last_rejection=None,
+                result=None, failure=None, last_rejection=None, scenario_report=None,
             )
             self._requests[record["request_id"]] = record
             self._baselines[record["request_id"]] = baseline
@@ -175,9 +183,11 @@ class PremarketRefresh:
                 report_scope="partial_independent_context" if partial else "full_analysis",
                 strategy_analysis="pending" if partial else "completed",
                 setup_state=snapshot["setup_state"],
-                
             ),
         )
+        baseline = self._baselines.get(record["request_id"])
+        expected = (baseline or snapshot)["instrument"]
+        record["scenario_report"] = report_from_publication(self._view(record), value, expected)
         self._latest_id = record["request_id"]
 
     def _expire_locked(self) -> None:
@@ -193,6 +203,9 @@ class PremarketRefresh:
         out["result"] = dict(record["result"]) if record["result"] else None
         out["historical"] = record["status"] == "completed" and record["request_id"] != self._latest_id
         out["actionable"] = False  # informational as-of report; never actionable
+        if record.get("scenario_report") is not None:
+            out["scenario_report"] = deepcopy(record["scenario_report"])
+            out["scenario_report"]["historical"] = out["historical"]
         return out
 
     def get(self, request_id: str, publication_value: Mapping[str, Any] | None) -> dict[str, Any] | None:
