@@ -2,7 +2,7 @@ import {useEffect,useState} from 'react';
 import {PremarketScenarioReport} from './b03/PremarketScenarioReport';
 
 type Result={snapshot_id:string;analysis_cutoff_utc:string;analysis_at_utc:string;contract:{contract_name:string|null;contract_id:string|null};readiness:{state:string;not_ready:string[]};report_scope?:'partial_independent_context'|'full_analysis';strategy_analysis?:'pending'|'completed'};
-type Req={scenario_report?:unknown;historical?:boolean;request_id:string;trigger:string;status:'pending'|'completed'|'failed';requested_utc:string;completed_utc:string|null;latency_ms:number|null;historical:boolean;actionable:false;result:Result|null;failure:string|null;last_rejection:string|null};
+type Req={scenario_report?:unknown;request_id:string;trigger:string;status:'pending'|'completed'|'failed';requested_utc:string;completed_utc:string|null;latency_ms:number|null;historical:boolean;actionable:false;result:Result|null;failure:string|null;last_rejection:string|null};
 type Summary={latest:Req|null;requests:Req[]};
 
 const et=(v:string|null)=>v?new Date(v).toLocaleTimeString('en-US',{timeZone:'America/New_York',hour12:false})+' ET':'—';
