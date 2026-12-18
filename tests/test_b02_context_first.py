@@ -407,3 +407,61 @@ def test_quiet_minute_boundary_withholds_without_discarding_engine_session_or_le
     assert v["bundle"]["snapshot"]["snapshot_id"] != first["bundle"]["snapshot"]["snapshot_id"]
     assert o.epoch == epoch and o.engine is engine
     validate_snapshot_sequence(list(o.engine.history))
+
+
+def test_d1_admission_respects_earlier_live_deadlines(monkeypatch):
+    """Exercise admission with a live-shaped old envelope, synthetic new evidence.
+    No provider access; original server lease is deliberately still valid."""
+    from datetime import UTC, datetime, timedelta
+    import pytest
+    for expired in ("provider", "completed"):
+        src = Synthetic(); src.step(); src.step()
+        pub = Publication(lease_seconds=3600)
+        o = Orchestrator("synthetic", approved_gaps=src.gaps, publication=pub, background_strategy=True)
+        jobs = []; o._submit = jobs.append
+        o.consume(src.view()); o._run_strategy(jobs[0])
+        full_id, lease = pub.current_lease()
+        step_until(src, lambda before, after: after == before)
+        o.consume(src.view())
+        o._running = jobs[1]
+        now = datetime.now(UTC)
+        with pub.lock:
+            pub.value["mode"] = "live"
+            pub.value["provider_expires_utc"] = (now + timedelta(seconds=-1 if expired=="provider" else 60)).isoformat()
+            snapshot = pub.value["bundle"]["snapshot"]
+            snapshot["last_completed_candle"]["close_utc"] = (now - timedelta(seconds=3600 if expired=="completed" else 1)).isoformat()
+            snapshot["feed"]["max_completed_age_seconds"] = 120
+        assert not pub.lease_expired(lease)
+        assert pub.get()["bundle"] is not None
+        assert o._current_context()["bundle"] is None
+        later = src.view()
+        later["as_of_utc"] = (datetime.fromisoformat(later["as_of_utc"]) + timedelta(seconds=5)).isoformat()
+        later["provisional"] = dict(later["provisional"], received_at_utc=later["as_of_utc"])
+        o.consume(later)
+        assert pub.get()["status"] == CONTEXT_FIRST_STATUS
+        assert pub.current_lease()[0] != full_id
+        o._running = None
+        o._run_strategy(jobs[1])
+        assert o.stats["strategy_published"] == 1
+        assert pub.get()["status"] == CONTEXT_FIRST_STATUS
+
+
+def test_d2_healthy_withhold_does_not_erase_reentrant_unhealthy_block():
+    from datetime import datetime, timedelta
+    src = Synthetic(); src.step(); src.step()
+    pub = Publication(lease_seconds=3600)
+    o = Orchestrator("synthetic", approved_gaps=src.gaps, publication=pub, background_strategy=True)
+    jobs = []; o._submit = jobs.append
+    view = src.view(); o.consume(view); o._run_strategy(jobs[0])
+    epoch = o.epoch
+    def callback(value):
+        if value["status"] == "awaiting_new_observation":
+            o.block("feed_unhealthy")
+    o.on_publish = callback
+    quiet = dict(view, as_of_utc=(datetime.fromisoformat(view["as_of_utc"]) + timedelta(seconds=65)).isoformat())
+    o.consume(quiet)
+    assert o.was_blocked and pub.get()["bundle"] is None
+    o.consume(quiet)
+    assert o.was_blocked and o.epoch == epoch
+    src.step(); src.step(); o.consume(src.view())
+    assert o.epoch > epoch and pub.get()["bundle"] is not None
