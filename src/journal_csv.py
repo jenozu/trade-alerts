@@ -62,7 +62,7 @@ def _prepare(journal, trade_id, content, *, mapping, source, scope, zone=None,
                 external = val("execution_id")
                 if "execution_id" in mapping:
                     require(external is not None,"mapped execution ID missing")
-                origin = dict(source=source,scope=scope,file_sha256=sha,row=line,raw=row,
+                origin = dict(source=source,scope=scope,file_sha256=sha,row=line,raw={column: row[column] for column in mapping.values()},
                               field_mapping=dict(mapping),timezone=zone,timestamp_format=timestamp_format,
                               external_execution_id=external)
                 key = digest([source,scope,"external",external] if external is not None
@@ -118,7 +118,11 @@ def _prepare(journal, trade_id, content, *, mapping, source, scope, zone=None,
                         "possible duplicate across files/manual entry; reconcile explicitly")
             prior[key] = (trade_id,f)
             trade["fills"].append(f)
-            calculate_metrics(trade)
+            metrics = calculate_metrics(trade)
+            for stop in trade["stops"]:
+                require(metrics["entry_at"] is not None and stop["changed_at"] >= metrics["entry_at"]
+                        and (metrics["exit_at"] is None or stop["changed_at"] <= metrics["exit_at"]),
+                        "fill would invalidate stop history")
         except ValueError as exc:
             r["status"] = "invalid"
             result["errors"].append(dict(row=r["row"],error=str(exc)))
