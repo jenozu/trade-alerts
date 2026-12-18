@@ -10,6 +10,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
+# Match the existing runtime's top-level src imports in this standalone harness.
+sys.path.insert(0, str(ROOT / "src"))
 from src.premarket_scenario_wiring import report_from_publication
 from src.live_first_analysis import CONTEXT_FIRST_WARNING, is_context_first
 
