@@ -561,13 +561,24 @@ class Orchestrator:
                 # Crossing a minute boundary may make a completed reading due.
                 # With no new causal evidence, withhold rather than renew/re-date.
                 if self.publication.get().get("bundle") is not None:
+                    # The evidence and feed are unchanged and healthy, so this
+                    # withhold is not an input discontinuity: keep the engine
+                    # and session (B02 D-2). The old reading stays withheld and
+                    # only genuinely new evidence can mint a new lease.
+                    blocked_before=self.was_blocked
                     self.block("awaiting_new_observation")
+                    self.was_blocked=blocked_before
                 return
             new_bars=len(rows)>len(self.prefix) or not self.prefix
             if self.background and not diagnostic_only and not new_bars and self.strategy_busy() \
-                    and not self._refresh_preempts():
+                    and not self._refresh_preempts() \
+                    and self.publication.get().get("bundle") is not None:
                 # Preview-only change while the strategy is computing: keep the
                 # current envelope on its ORIGINAL lease (no renewal), process later.
+                # Only while that envelope is still current: once its lease has
+                # passed (or it is absent) nothing is being protected, so the new
+                # evidence must publish fresh independent context instead of waiting
+                # for a strategy job that can no longer publish (B02 D-1).
                 self.stats["skipped_busy"]+=1
                 return
             if not diagnostic_only:

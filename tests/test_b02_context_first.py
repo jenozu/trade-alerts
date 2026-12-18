@@ -335,3 +335,75 @@ def test_original_lease_expiring_during_full_sidecar_is_withheld(monkeypatch):
     assert pub.get()["bundle"] is None and len(published)==before
     assert o.engine.last_snapshot()["snapshot_id"]==partial["snapshot_id"]
     assert o.stats["strategy_withheld_expired"]==1 and o.stats["strategy_published"]==0
+
+
+def test_expired_publication_is_not_starved_by_a_doomed_preview_only_strategy_job():
+    """B02 D-1: after a full result, a preview-only change submits a direct full job
+    on the remaining ORIGINAL lease. If that lease expires while the worker is still
+    busy, the next preview-only poll must publish fresh independent context instead
+    of being skipped until the doomed job ends. The expired lease is never renewed
+    and the doomed result stays withheld."""
+    from datetime import UTC, datetime, timedelta
+    src = Synthetic(); src.step(); src.step()               # next step is preview-only
+    pub = Publication(lease_seconds=3600)
+    o = Orchestrator("synthetic", approved_gaps=src.gaps, publication=pub, background_strategy=True)
+    jobs = []
+    o._submit = jobs.append
+    o.consume(src.view())
+    o._run_strategy(jobs[0])
+    assert pub.get()["status"] == "ready"
+    full_id, full_lease = pub.current_lease()
+    step_until(src, lambda before, after: after == before)
+    o.consume(src.view())                                   # direct full job on the remaining lease
+    assert len(jobs) == 2 and jobs[1]["expect_current"] == full_id and jobs[1]["lease_started"] == full_lease
+    o._running = jobs[1]                                    # the worker is busy with it
+    assert o.strategy_busy()
+    pub.expires_utc = datetime.now(UTC) - timedelta(seconds=1)   # its original lease passes
+    assert pub.get()["status"] == "publication_expired"
+    later = src.view()                                      # a later preview of the same open minute
+    later["as_of_utc"] = (datetime.fromisoformat(later["as_of_utc"]) + timedelta(seconds=5)).isoformat()
+    later["provisional"] = dict(later["provisional"], received_at_utc=later["as_of_utc"])
+    o.consume(later)                                        # newer preview while the worker is busy
+    assert o.stats["skipped_busy"] == 0
+    v = pub.get()
+    assert v["status"] == CONTEXT_FIRST_STATUS and v["bundle"] is not None
+    assert v["bundle"]["snapshot"]["snapshot_id"] != full_id
+    # the doomed job's late result is withheld/superseded, never current
+    o._running = None
+    o._run_strategy(jobs[1])
+    assert o.stats["strategy_published"] == 1               # only the first full result
+    assert pub.get()["status"] == CONTEXT_FIRST_STATUS
+    assert pub.get()["bundle"]["snapshot"]["snapshot_id"] != full_id
+
+
+def test_quiet_minute_boundary_withholds_without_discarding_engine_session_or_lease_rules():
+    """B02 D-2: crossing a minute boundary with no new trade/bar withholds the old
+    reading (never renewed or re-dated) but must not rebuild the engine: the epoch,
+    the engine and the session id survive, and the next real observation publishes
+    context under a new lease on the same session."""
+    from datetime import datetime, timedelta
+    src = Synthetic(); src.step(); src.step()
+    pub = Publication(lease_seconds=3600)
+    o = Orchestrator("synthetic", approved_gaps=src.gaps, publication=pub, background_strategy=True)
+    jobs = []
+    o._submit = jobs.append
+    view = src.view()
+    o.consume(view)
+    o._run_strategy(jobs[0])
+    first = pub.get()
+    assert first["status"] == "ready"
+    session, epoch, engine = first["bundle"]["snapshot"]["session_id"], o.epoch, o.engine
+    quiet = dict(view, as_of_utc=(datetime.fromisoformat(view["as_of_utc"]) + timedelta(seconds=65)).isoformat())
+    o.consume(quiet)                                        # next minute, same evidence
+    assert pub.get()["status"] == "awaiting_new_observation" and pub.get()["bundle"] is None
+    assert o.epoch == epoch and o.engine is engine
+    n = len(jobs)
+    o.consume(quiet)                                        # polling again never reissues the old reading
+    assert pub.get()["bundle"] is None and len(jobs) == n
+    src.step(); src.step()
+    o.consume(src.view())                                   # real new evidence
+    v = pub.get()
+    assert v["bundle"] is not None and v["bundle"]["snapshot"]["session_id"] == session
+    assert v["bundle"]["snapshot"]["snapshot_id"] != first["bundle"]["snapshot"]["snapshot_id"]
+    assert o.epoch == epoch and o.engine is engine
+    validate_snapshot_sequence(list(o.engine.history))
