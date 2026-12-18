@@ -1,0 +1,14 @@
+{
+  "status": "integration continuation; final-head acceptance pending",
+  "main": "8f9b2210eae8425be099f7934ee8c035093a2cf7",
+  "application": "bd8106d8f66fdf4e1c55dc86564662b2a88f9bbf",
+  "dashboard": "aa70f8c01763288714bfd725ed7f9b7067993802",
+  "storage": "a073e8f6129ad65a2b887cbe2e44db41feb98882",
+  "journal": "9320da5d41639ceb98bbce4803a180807ad1cb1e",
+  "analytics": "f0f5ecc354d04d4d59630df9393bb1571cdf05ff",
+  "replay": "6b313660862ed99d1d276ccbcb70cb23a11ddc25",
+  "coach": "3c0eb43c51e6cb533964e7ae40a5082c024fd6fc",
+  "notes": "Main .gitignore retained; no remote PR merged. Component SHAs are exact code ancestry. Final acceptance requires exact final-head CI.",
+  "coach_latest_verified_documentation": "01ff66e871d48acf9465d58d3010bcc540004bb1",
+  "coach_latest_comparison": "One documentation-only commit after pinned executable implementation. No engine/test changes; original executable pin retained."
+}

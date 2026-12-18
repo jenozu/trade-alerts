@@ -1,0 +1,7 @@
+
+.contextual { margin: 12px 0; }
+.contextual table { width:100%; border-collapse:collapse; text-align:left; }
+.contextual th,.contextual td { padding:9px 8px; border-bottom:1px solid #263344; vertical-align:top; }
+.contextual th small,.contextual td small { display:block; margin-top:3px; font-weight:normal; }
+.contextual td { font-variant-numeric:tabular-nums; }
+.contextual h2 small { font-weight:normal; }

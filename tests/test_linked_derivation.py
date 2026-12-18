@@ -26,9 +26,10 @@ def snapshot_producer_commit(tmp_path):
     """
     env = dict(os.environ, GIT_INDEX_FILE=str(tmp_path / 'producer-index'))
     def git(*args):
-        return subprocess.check_output(['git', *args], cwd=ROOT, env=env, text=True).strip()
+        return subprocess.check_output(['git', '-c', 'core.autocrlf=false', *args],
+                                       cwd=ROOT, env=env, text=True).strip()
     git('read-tree', 'HEAD')
-    git('add', 'src', 'scripts')
+    git('add', 'src', 'scripts', '*.py')
     return git('commit-tree', git('write-tree'), '-p', git('rev-parse', 'HEAD'),
                '-m', 'test producer snapshot')
 
@@ -105,6 +106,7 @@ def test_old_producer_code_verified_against_git_blob_after_checkout_changes(tmp_
     repo = tmp_path / 'repo'
     repo.mkdir()
     subprocess.run(['git', 'init', '-q', str(repo)], check=True)
+    subprocess.run(['git', 'config', 'core.autocrlf', 'false'], cwd=repo, check=True)
     path = repo / 'code.py'
     path.write_text('original = True\n')
     subprocess.run(['git', 'add', 'code.py'], cwd=repo, check=True)

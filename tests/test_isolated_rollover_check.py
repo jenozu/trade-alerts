@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import os
 import subprocess
 
 import numpy as np
@@ -81,6 +82,23 @@ def test_verification_rejects_corrupted_generated_evidence(damage):
         verify_features(raw, features, 14)
 
 
+def producer_commit(tmp_path):
+    """Commit holding the exact working-tree bytes of the tested producer.
+
+    HEAD does not describe them when the checkout converted line endings
+    (Windows core.autocrlf) or has pending changes. A private index leaves the
+    worktree, branch and index untouched; the provenance guard is unchanged.
+    """
+    env = dict(os.environ, GIT_INDEX_FILE=str(tmp_path / 'fixture-producer-index'))
+    def git(*args):
+        return subprocess.check_output(['git', '-c', 'core.autocrlf=false', *args],
+                                       cwd=ROOT, env=env, text=True).strip()
+    git('read-tree', 'HEAD')
+    git('add', 'src', 'scripts', '*.py')
+    return git('commit-tree', git('write-tree'), '-p', git('rev-parse', 'HEAD'),
+               '-m', 'test producer snapshot')
+
+
 def frozen_source(tmp_path):
     source = tmp_path / "source"
     cache = source / "cache"
@@ -96,7 +114,7 @@ def frozen_source(tmp_path):
     sessions = source / "sessions.yaml"
     sessions.write_bytes((ROOT / "config/sessions.yaml").read_bytes())
     metadata = {
-        "git_sha": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
+        "git_sha": producer_commit(tmp_path),
         "feature_code_manifest": {"files": {"src/structure.py": sha256_file(ROOT / "src/structure.py")}},
     }
     for role, path in (("input", raw_path), ("scored_cache", scored),
