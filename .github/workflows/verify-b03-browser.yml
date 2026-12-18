@@ -11,7 +11,7 @@ permissions:
 jobs:
   browser:
     if: github.head_ref == 'feat/b03-premarket-dashboard' && github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -27,7 +27,7 @@ jobs:
       - run: python dashboard/b03-preview/generate_cases.py
       - working-directory: dashboard
         run: |
-          npm ci
+          npm install
           npm run build
           npx playwright install --with-deps chromium
           npx playwright test --config b03-preview/playwright.config.ts
