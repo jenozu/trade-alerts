@@ -22,14 +22,17 @@ CUT = H["CUT"]
 # Each synthetic reading must be a completed candle at the frozen cutoff.
 # Use the canonical close calculation, including the 4h session convention.
 from datetime import datetime
-from src.live_contracts import recorded_close
+from src.live_contracts import recorded_close, session_bucket, validate_snr, validate_snapshot
 
 def snr(tf, value):
     opens = {"1m":"14:27", "5m":"14:20", "15m":"14:00", "30m":"13:30", "1h":"13:00", "4h":"07:00"}
     candle = datetime.fromisoformat(f"2026-12-10T{opens[tf]}:00+00:00")
     known = recorded_close(tf, candle)
-    assert known <= datetime.fromisoformat(CUT)
-    return fixture_snr(tf, value, candle.isoformat(), known.isoformat())
+    assert session_bucket(tf, candle) == (candle, known), tf
+    assert candle < known <= datetime.fromisoformat(CUT), tf
+    row = fixture_snr(tf, value, candle.isoformat(), known.isoformat())
+    validate_snr(row, CUT)
+    return row
 
 def envelope(s, *, partial=False, historical=False, bad=None):
     sc = sidecar(s)
@@ -90,6 +93,12 @@ def cases():
     for tf in p["timeframes"]:
         p["timeframes"][tf]["structure"]=None
     p["timeframes"]["4h"]["snr"]=copy.deepcopy(H["BASE"]["timeframes"]["4h"]["snr"])
+    # Validate complete snapshots before intentionally corrupting envelope/sidecar cases.
+    for name, snap in (("full", s), ("partial", p)):
+        validate_snapshot(snap)
+        for tf, frame in snap["timeframes"].items():
+            validate_snr(frame["snr"], CUT)
+        print(f"Canonical snapshot and all six SNR rows validated: {name}")
     out={"full":envelope(s),"partial":envelope(p,partial=True),"historical":envelope(p,partial=True,historical=True),
          "missing-window":envelope(s,bad="missing_window"),"disagreement":envelope(s,bad="disagreement"),
          "missing-producer":envelope(s,bad="missing_producer"),"wrong-contract":envelope(s,bad="wrong_contract")}
