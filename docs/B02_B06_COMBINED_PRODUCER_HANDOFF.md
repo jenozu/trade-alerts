@@ -49,8 +49,8 @@ All changes under `preparation/b06_a/**` and the dedicated verification workflow
 
 ## Limitations and next eligible gates
 
-1. Confirm latest exact PR59 head's targeted hosted job and actual checkout SHA; repair failures without weakening validation. Preserve accepted B02 evidence.
-2. Independent review of producer adapter source/source-derived expiry and writer callback. B06 owner exercises actual `p04/publication-envelope.js` and `createManualSync` port against both golden vector files, including mismatched nonce, identity, replay, expiry equality and invalidation; verify pairing/ephemeral-key provenance.
+1. Producer owner completed targeted exact-code verification at dcfdb460d975d6892ae1708c89551f2db5083f17 and verified the docs-only successor. Preserve accepted B02 evidence; obtain an independent review of producer adapter expiry semantics, exact identity and writer callback before coordinator integration acceptance.
+2. Independent B06 consumer review of the signed producer vectors and first actual cross-repo adapter handshake. B06 owner exercises actual `p04/publication-envelope.js` and `createManualSync` port against both golden vector files, including mismatched nonce, identity, replay, expiry equality and invalidation; verify pairing/ephemeral-key provenance.
 3. B07 binds the paired actual Python producer and JavaScript consumer at their explicit source pins, with independent negative oracle and all required variant traces. A portable cryptographic vector pass alone is **not** integrated B07 acceptance.
 4. B03 owner independently wires frozen historical report; reports never authorize plotting. B08/B09 remain gated. Owner already approved conditional quiet-minute continuity, and optional full-analysis admission optimization remains deferred. No new owner approval, merge or activation implied.
 
