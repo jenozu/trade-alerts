@@ -537,14 +537,14 @@ class Orchestrator:
                 and not (preview_receipt is not None and (prior_preview is None or preview_receipt>prior_preview)))
             # On recovery, retain immutable history but do not advance a stale
             # scenario through a discontinuity. Warm up a separate dataset.
-            if same_observation and not diagnostic_only and self.was_blocked:
-                return
-            if self.was_blocked and not diagnostic_only and self.engine is not None and self.last_cutoff is not None:
-                with self.writer:
+            with self.writer:
+                if same_observation and not diagnostic_only and self.was_blocked:
+                    return
+                if self.was_blocked and not diagnostic_only and self.engine is not None and self.last_cutoff is not None:
                     prior=self.prefix
                     self._new_engine(inst,key,feed['max_completed_age_seconds'])
                     self.prefix=prior
-            self.was_blocked=False
+                self.was_blocked=False
             if self.prefix and len(rows)==len(self.prefix) and preview==self.last_preview and not diagnostic_only:
                 # A retained snapshot is not a new observation. Never renew its
                 # lease or provider deadline; reevaluate at a minute boundary.
@@ -579,7 +579,8 @@ class Orchestrator:
                     # and session (B02 D-2). The old reading stays withheld and
                     # only genuinely new evidence can mint a new lease.
                     with self.writer:
-                        self._set(dict(mode=self.mode,status="awaiting_new_observation",bundle=None))
+                        if not self.was_blocked and self.publication.get().get("bundle") is not None:
+                            self._set(dict(mode=self.mode,status="awaiting_new_observation",bundle=None))
                 return
             new_bars=len(rows)>len(self.prefix) or not self.prefix
             if self.background and not diagnostic_only and not new_bars and self.strategy_busy() \
@@ -593,15 +594,19 @@ class Orchestrator:
                 # for a strategy job that can no longer publish (B02 D-1).
                 self.stats["skipped_busy"]+=1
                 return
-            if not diagnostic_only:
-                # Consume the evidence before computation, including a result
-                # withheld because its original deadline passes during work.
-                self.observation_watermarks[observation_key]=(
-                    max(filter(None,(prior_completed,completed_open)),default=None),
-                    max(filter(None,(prior_preview,preview_receipt)),default=None))
-            # Captured before the "updating" relabel below (B02 stage decision).
-            prior_envelope=self._current_context()
-            with self.writer: self.publication.updating(self.mode)
+            with self.writer:
+                # A worker may have blocked after the recovery check. Leave the
+                # new evidence unconsumed so the next poll can rewarm safely.
+                if self.was_blocked and not diagnostic_only:
+                    return
+                if not diagnostic_only:
+                    # Consume evidence before computation, even if its deadline
+                    # subsequently expires.
+                    self.observation_watermarks[observation_key]=(
+                        max(filter(None,(prior_completed,completed_open)),default=None),
+                        max(filter(None,(prior_preview,preview_receipt)),default=None))
+                prior_envelope=self._current_context()
+                self.publication.updating(self.mode)
             counts=range(len(self.prefix)+1,len(rows)+1) if self.prefix else [len(rows)]
             if len(rows)==len(self.prefix): counts=[len(rows)]
             for count in counts:
@@ -686,7 +691,8 @@ class Orchestrator:
             self.prefix=list(rows); self.last_preview=deepcopy(preview)
             # A degraded diagnostic publication cannot carry a strategy thesis
             # into recovery. The ordinary recovery path resets the dataset.
-            if diagnostic_only: self.was_blocked=True
+            if diagnostic_only:
+                with self.writer: self.was_blocked=True
         except Exception as exc:
             # Do not expose provider exceptions, raw events, or stale signals.
             self.last_error=str(exc) if self.mode!="live" else type(exc).__name__

@@ -465,3 +465,33 @@ def test_d2_healthy_withhold_does_not_erase_reentrant_unhealthy_block():
     assert o.was_blocked and o.epoch == epoch
     src.step(); src.step(); o.consume(src.view())
     assert o.epoch > epoch and pub.get()["bundle"] is not None
+
+
+def test_d2_worker_block_between_recovery_and_admission_preserves_new_evidence(monkeypatch):
+    """Deterministic worker-failure interleaving before admission."""
+    src,pub,o,jobs=captured_runtime()
+    o.consume(src.view())
+    o._run_strategy(jobs[0])
+    epoch=o.epoch
+    src.step()
+    view=src.view()
+    original=o.strategy_busy
+    # Ensure a preview-only admission path, with a worker block at its check.
+    step_until(src, lambda before, after: after == before)
+    view=src.view()
+    # First consume any completed bars so the next observation is preview-only.
+    o.consume(view)
+    epoch=o.epoch
+    step_until(src, lambda before, after: after == before)
+    view=src.view()
+    watermark=dict(o.observation_watermarks)
+    def worker_block():
+        o.block("feed_unhealthy")
+        return False
+    monkeypatch.setattr(o,"strategy_busy",worker_block)
+    o.consume(view)
+    assert o.was_blocked and pub.get()["bundle"] is None
+    assert o.observation_watermarks == watermark
+    monkeypatch.setattr(o,"strategy_busy",original)
+    o.consume(view)
+    assert o.epoch > epoch and pub.get()["bundle"] is not None
