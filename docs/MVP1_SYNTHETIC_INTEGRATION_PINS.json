@@ -8,15 +8,29 @@
     "producer_prototype": "e8d8a266d093abe76b4a20da5f263b404dd74edb",
     "dashboard": "66e70144e428b37f0bd4eb0ce1e810bc4a6bac4c",
     "lockfile_candidate": "007aacca5cce8e3fbd79d99696ae560ced67a97d",
-    "lockfile_status": "pending_two_workflows"
+    "lockfile_status": "six_passed_integrated_application_50350580527_pending",
+    "producer_tested": "dcfdb460d975d6892ae1708c89551f2db5083f17",
+    "producer_integrated": "464dc205132d41128655f7add7ba779b25031b66"
   },
   "topstep": {
     "consumer": "8d07e14c028c3175448785a69c6ccfcef96327b3",
-    "qa": "cc52deb0c702b7ffa9d5fbc44592f30f88c0518c"
+    "qa": "cc52deb0c702b7ffa9d5fbc44592f30f88c0518c",
+    "consumer_tested": "e90d4f79928c6ad327b053aaa4c9620d1b6f5c11",
+    "consumer_integrated": "0fd70ec159746f453eb3b72db3ee30a8c94caa10",
+    "qa_preparation": "92a282ec2f384defb3791bc4770b131dab2897eb"
   },
   "trade_brain": {
     "acceptance": "1fb46114587a1252f22443a4bcc51ba10784da8d",
     "oracle": "d0ed49af16b4f651b5986b01dddebb6463dfb469"
   },
-  "combined_candidate": null
+  "combined_candidate": null,
+  "vector_blobs": {
+    "original": "e0d9df192a4bc4db7d1f52fdc1d3ab63226a1f45",
+    "runtime": "2c3c3caf8c5bb18277eefcaa29ede962b2ce8836"
+  },
+  "blockers": [
+    "B03 combined wiring not delivered",
+    "dynamic synthetic exchange not executed",
+    "B07 full variant execution not authorized until freeze"
+  ]
 }
