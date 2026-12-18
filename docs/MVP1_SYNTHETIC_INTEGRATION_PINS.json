@@ -1,0 +1,22 @@
+{
+  "schema_version": 2,
+  "purpose": "current_contextual_projection",
+  "mode": "synthetic",
+  "live_activation": false,
+  "trade_alerts": {
+    "runtime": "663ac523c49615f391dcf15cf71307d51e0a98a2",
+    "producer_prototype": "e8d8a266d093abe76b4a20da5f263b404dd74edb",
+    "dashboard": "66e70144e428b37f0bd4eb0ce1e810bc4a6bac4c",
+    "lockfile_candidate": "007aacca5cce8e3fbd79d99696ae560ced67a97d",
+    "lockfile_status": "pending_two_workflows"
+  },
+  "topstep": {
+    "consumer": "8d07e14c028c3175448785a69c6ccfcef96327b3",
+    "qa": "cc52deb0c702b7ffa9d5fbc44592f30f88c0518c"
+  },
+  "trade_brain": {
+    "acceptance": "1fb46114587a1252f22443a4bcc51ba10784da8d",
+    "oracle": "d0ed49af16b4f651b5986b01dddebb6463dfb469"
+  },
+  "combined_candidate": null
+}
