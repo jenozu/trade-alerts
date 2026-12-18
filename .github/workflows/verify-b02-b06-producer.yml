@@ -28,7 +28,7 @@ jobs:
       - name: Original schema v2 protocol
         run: python -m unittest discover -s preparation/b06_a -p test_protocol.py -v
       - name: B02 canonical producer adapter and negative tests
-        run: python -m unittest discover -s preparation/b06_a -p test_runtime_adapter.py -v
+        run: PYTHONPATH=.:src python -m unittest discover -s preparation/b06_a -p test_runtime_adapter.py -v
       - name: Generate runtime-derived cross-language golden vectors
         run: python -m preparation.b06_a.make_runtime_vectors
       - name: Cross-language original and runtime golden vectors
