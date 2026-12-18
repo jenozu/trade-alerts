@@ -1,0 +1,2 @@
+# Standalone synthetic test dependency only; do not add to runtime requirements.
+cryptography>=44,<47
