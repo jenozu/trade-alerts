@@ -276,6 +276,50 @@ class Contract(unittest.TestCase):
         self.assertEqual(self.p.respond_fixture(body=b"not json",**args),
                          dict(schema_version=2,purpose="projection_error",error="MALFORMED_REQUEST"))
         self.assertTrue(self.p.respond_fixture(body=self.request(),**args)["context_current"])
+    def test_response_is_capped_at_original_expiry(self):
+        self.advance(14500)
+        e = self.handle()
+        self.assertTrue(e["context_current"])
+        self.assertEqual(e["response"]["expiresAt"],T+15000)
+        self.assertEqual(e["payload"]["expiresAt"],T+15000)
+    def test_provider_and_completed_renewal_rules(self):
+        for field, code, patch in [
+            ("provider","PROVIDER_RENEWAL",dict(providerObservedAt=None,providerExpiresAt=T+30000)),
+            ("completed","COMPLETED_RENEWAL",dict(completedAt=None,completedExpiresAt=T+120000)),
+        ]:
+            with self.subTest(field=field):
+                p0 = SyntheticProducer(identity=IDENTITY,audience=AUD,port=18765,wall=lambda:self.w,
+                                       mono=lambda:self.m,fixture_secret=SECRET)
+                base = fixture()
+                base["meta"].update(completedAt=T-100)
+                p0.commit_fixture(base)
+                self.advance(10)
+                nxt = fixture()
+                nxt["meta"].update(snapshot_id="snapshot:2",sequence=2,asOf=self.w,analysisAt=self.w,
+                                   providerObservedAt=self.w,completedAt=self.w)
+                if field == "provider":
+                    nxt["meta"].update(providerObservedAt=T,completedAt=T-50,providerExpiresAt=T+30000)
+                else:
+                    nxt["meta"].update(completedAt=T-100,completedExpiresAt=T+120000)
+                with self.assertRaisesRegex(ValueError,code):
+                    p0.commit_fixture(nxt)
+    def test_context_status_cannot_carry_structural_content(self):
+        for change in ["zones","line","available"]:
+            with self.subTest(change=change):
+                self.setUp()
+                p = fixture()
+                if change == "zones":
+                    p["unsupported_zones"] = ["zone:1"]
+                elif change == "available":
+                    p["unavailable"].remove("liquidity")
+                else:
+                    p["unavailable"].remove("support")
+                    p["lines"].append(dict(id="drawing:"+"3"*24,category="support",label="support",price=19990,
+                                           color="#d4af37",width=2,style=0))
+                    p["states"]["drawing:"+"3"*24] = "active"
+                with self.assertRaisesRegex(ValueError,"CONTEXT_STRUCTURAL"):
+                    self.p.commit_fixture(p)
+                self.assertFalse(self.handle()["context_current"])
     def test_contract_vectors_match_producer(self):
         from make_vectors import build
         def unsigned(x):
