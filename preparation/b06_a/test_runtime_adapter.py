@@ -201,5 +201,38 @@ class Integration(unittest.TestCase):
                        check=True)
 
 
+    def test_actual_b02_runtime_old_synthetic_observation_fails_closed(self):
+        """Real accepted Orchestrator path, no simulated freshness promotion."""
+        from src.live_first_runtime import Orchestrator, Publication
+        from src.live_first_sources import Synthetic
+        src = Synthetic()
+        src.step(); src.step()
+        runtime = Orchestrator("synthetic", approved_gaps=src.gaps,
+                               publication=Publication(), background_strategy=True)
+        jobs = []
+        runtime._submit = jobs.append
+        try:
+            runtime.consume(src.view())
+            current = runtime.publication.get()
+            self.assertIsNotNone(current.get("bundle"))
+            snap = current["bundle"]["snapshot"]
+            self.assertEqual(snap["instrument"]["contract_id"], "SYNTH:MNQ:2026-12")
+            p, clock, exchange = paired_producer(identity_for(snap), ms(snap["as_of_utc"]))
+            bridge = ContextualProjectionBridge(runtime, p)
+            # Actual runtime publication has today's original server lease;
+            # original synthetic market receipts are from the recorded fixture
+            # and must NOT be converted into current market authority.
+            self.assertFalse(bridge.attach())
+            rejected, _ = exchange("b02-stale")
+            self.assertFalse(rejected["context_current"])
+            self.assertNotIn("payload", rejected)
+            runtime.block("feed_unhealthy")
+            blocked, _ = exchange("b02-block")
+            self.assertFalse(blocked["context_current"])
+            self.assertNotIn("payload", blocked)
+        finally:
+            runtime.close_worker()
+
+
 if __name__ == "__main__":
     unittest.main()
