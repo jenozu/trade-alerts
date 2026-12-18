@@ -152,11 +152,28 @@ def project_frozen(value, *, original, now_ms):
 class ContextualProjectionBridge:
     """Explicit harness-only bridge. Never installed by app startup or HTTP."""
 
-    def __init__(self, orchestrator, producer):
+    def __init__(self, orchestrator, producer, *, clock_ms=None):
         if orchestrator.mode != "synthetic" or producer._identity["namespace"] != "synthetic":
             raise ValueError("SYNTHETIC_ONLY")
         self.runtime, self.producer = orchestrator, producer
         self.snapshot_id = None
+        self._attached = False
+        self._clock_ms = clock_ms or (lambda: ms(__import__("datetime").datetime.now(__import__("datetime").timezone.utc)))
+
+    def attach(self):
+        """Explicit in-process synthetic installation; no HTTP, provider or app activation."""
+        with self.runtime.writer:
+            if self._attached:
+                raise ValueError("BRIDGE_ALREADY_ATTACHED")
+            prior = self.runtime.on_publish
+            def on_published(value):
+                try:
+                    self.capture()
+                finally:
+                    prior(value)
+            self.runtime.on_publish = on_published
+            self._attached = True
+            return self.capture()
 
     def capture(self):
         with self.runtime.writer:
@@ -174,7 +191,7 @@ class ContextualProjectionBridge:
                             monotonicDeadline=int((p.at + p.lease) * 1000))
             try:
                 projection = project_frozen(value, original=original,
-                                            now_ms=ms(__import__("datetime").datetime.now(__import__("datetime").timezone.utc)))
+                                            now_ms=self._clock_ms())
                 if identity_for(snap) != self.producer._identity:
                     raise ValueError("IDENTITY")
                 self.producer.commit_fixture(projection, original=original if snap["revision"] == 0 else None)

@@ -31,5 +31,7 @@ jobs:
         run: python -m unittest discover -s preparation/b06_a -p test_runtime_adapter.py -v
       - name: Generate runtime-derived cross-language golden vectors
         run: python -m preparation.b06_a.make_runtime_vectors
-      - name: Cross-language existing golden vectors
-        run: node preparation/b06_a/verify.mjs
+      - name: Cross-language original and runtime golden vectors
+        run: |
+          node preparation/b06_a/verify.mjs
+          node preparation/b06_a/verify_runtime_vectors.mjs
