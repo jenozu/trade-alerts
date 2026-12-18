@@ -465,3 +465,30 @@ def test_d2_healthy_withhold_does_not_erase_reentrant_unhealthy_block():
     assert o.was_blocked and o.epoch == epoch
     src.step(); src.step(); o.consume(src.view())
     assert o.epoch > epoch and pub.get()["bundle"] is not None
+
+
+def test_d2_worker_block_between_recovery_and_admission_preserves_new_evidence(monkeypatch):
+    """Deterministic worker-failure interleaving before admission."""
+    src = Synthetic(); src.step(); src.step()
+    pub = Publication(lease_seconds=3600)
+    o = Orchestrator("synthetic", approved_gaps=src.gaps, publication=pub, background_strategy=True)
+    jobs = []; o._submit = jobs.append
+    o.consume(src.view()); o._run_strategy(jobs[0])
+    epoch = o.epoch
+    step_until(src, lambda before, after: after == before)
+    view = src.view()
+    watermark = dict(o.observation_watermarks)
+    original = o.strategy_busy
+    invoked = []
+    def worker_block():
+        invoked.append(True)
+        o.block("feed_unhealthy")
+        return False
+    monkeypatch.setattr(o, "strategy_busy", worker_block)
+    o.consume(view)
+    assert invoked == [True]
+    assert o.was_blocked and pub.get()["bundle"] is None
+    assert o.observation_watermarks == watermark
+    monkeypatch.setattr(o, "strategy_busy", original)
+    o.consume(view)
+    assert o.epoch > epoch and pub.get()["bundle"] is not None
