@@ -94,3 +94,38 @@ test('card geometry, unrounded classification and independent confirmation',asyn
   expect(await grid.evaluate(e=>getComputedStyle(e).gridTemplateColumns.split(' ').length)).toBe(3);
   await page.screenshot({path:'b03-preview/evidence/synthetic-mobile.png',fullPage:true});
 });
+
+test('presentation boundary and unavailable states, synthetic wire mutations only',async({page})=>{
+  await page.route('**/cases.generated.json',async route=>{
+    const response=await route.fetch();
+    const cases=await response.json();
+    const rows=cases.full.scenario_report.sections.signed_snr.rows;
+    const values=[1.25,-1.25,1.2500001,-1.2500001,0,null];
+    ['1m','5m','15m','30m','1h','4h'].forEach((tf,i)=>{rows[tf]={...rows['1m'],status:'available',value:values[i]};});
+    await route.fulfill({response,json:cases});
+  });
+  const p=await open(page,'full');
+  const cards=p.getByTestId('b03-frame-grid').locator('article');
+  for(const [i,value,tone] of [[0,'+1.25','neutral'],[1,'-1.25','neutral'],[2,'+1.25','bullish'],[3,'-1.25','bearish'],[4,'0.00','neutral'],[5,'—','neutral']] as const){
+    await expect(cards.nth(i).locator('strong')).toHaveText(value);
+    await expect(cards.nth(i).locator('strong')).toHaveClass(new RegExp(tone));
+  }
+  await expect(p.getByTestId('b03-snr')).toContainText('SNR alone never confirms entry');
+});
+test('stale and provisional values cannot appear as completed readings',async({page})=>{
+  for(const mode of ['stale','provisional','malformed']){
+    await page.route('**/cases.generated.json',async route=>{
+      const response=await route.fetch();const cases=await response.json();
+      const report=cases.full.scenario_report;
+      const row=report.sections.signed_snr.rows['1m'];
+      if(mode==='stale')report.warnings=['feed_not_fresh_at_cutoff'];
+      if(mode==='provisional')row.completed=false;
+      if(mode==='malformed')row.value='Infinity';
+      await route.fulfill({response,json:cases});
+    });
+    const p=await open(page,'full');const card=p.getByTestId('b03-snr-1m');
+    await expect(card.locator('strong')).toHaveText('—');
+    if(mode!=='malformed')await expect(card).toContainText(mode==='stale'?'Stale':'Provisional');
+    await page.unroute('**/cases.generated.json');
+  }
+});
