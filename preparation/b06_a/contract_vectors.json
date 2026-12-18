@@ -1,0 +1,476 @@
+{
+ "envelopes": [
+  {
+   "name": "context",
+   "now": 1800000000000,
+   "value": {
+    "audience": "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "context_current": true,
+    "instance_id": "instance:vector:1",
+    "issuer": "synthetic-assistant",
+    "key_id": "5cd252fb0ce8932436faf8ccd1040981b89ee4ad6b9fe9e2a2b7e71aacb27cd3",
+    "meta": {
+     "analysisAt": 1800000000000,
+     "asOf": 1800000000000,
+     "completedAt": 1800000000000,
+     "completedExpiresAt": 1800000090000,
+     "contract": "MNQH27",
+     "contract_id": "SYNTH:MNQ:MNQH27",
+     "data_source": "synthetic",
+     "digest": "6686487d5427427f1c6ccb3bc7a114f1d7612452a4ffcdd6a34fc63c787dfb85",
+     "issuedAt": 1800000000000,
+     "metadata_verified": false,
+     "namespace": "synthetic",
+     "originalExpiresAt": 1800000015000,
+     "providerExpiresAt": 1800000015000,
+     "providerObservedAt": 1800000000000,
+     "publishedAt": 1800000000000,
+     "revision": 0,
+     "rollover_id": "roll:1",
+     "sequence": 1,
+     "serverLeaseExpiresAt": 1800000020000,
+     "session_id": "session:1",
+     "snapshot_id": "snapshot:1",
+     "supersedes_id": null,
+     "symbol": "MNQ",
+     "trading_date": "2027-01-15"
+    },
+    "payload": {
+     "contract": "MNQH27",
+     "expiresAt": 1800000015000,
+     "issuedAt": 1800000000000,
+     "lines": [
+      {
+       "category": "prior-day",
+       "color": "#d4af37",
+       "id": "drawing:111111111111111111111111",
+       "label": "pdh",
+       "price": 20005.25,
+       "style": 0,
+       "width": 2
+      },
+      {
+       "category": "prior-day",
+       "color": "#d4af37",
+       "id": "drawing:222222222222222222222222",
+       "label": "pdl",
+       "price": 20000,
+       "style": 0,
+       "width": 2
+      }
+     ],
+     "source": "synthetic",
+     "version": 1
+    },
+    "publication_event_seq": 1,
+    "purpose": "current_contextual_projection",
+    "readiness": "context_ready_analysis_pending",
+    "reason": "current",
+    "request_nonce": "request-nonce-context00000000000",
+    "response": {
+     "at": 1800000000000,
+     "expiresAt": 1800000001000
+    },
+    "schema_version": 2,
+    "signature": "Rug3+nmat68+SXcC05EuoYFwG30rQGQuR2H5fcqzx/Y7mnNqPz0LVFrrYoGQBcKgfyzLa2f5QYCxo0RGsmKwXg==",
+    "states": {
+     "drawing:111111111111111111111111": "final",
+     "drawing:222222222222222222222222": "final"
+    },
+    "unavailable": [
+     "london",
+     "overnight",
+     "premarket",
+     "support",
+     "resistance",
+     "liquidity"
+    ],
+    "unsupported_zones": []
+   }
+  },
+  {
+   "name": "currentness",
+   "now": 1800000000010,
+   "value": {
+    "audience": "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "context_current": true,
+    "instance_id": "instance:vector:1",
+    "issuer": "synthetic-assistant",
+    "key_id": "5cd252fb0ce8932436faf8ccd1040981b89ee4ad6b9fe9e2a2b7e71aacb27cd3",
+    "meta": {
+     "analysisAt": 1800000000000,
+     "asOf": 1800000000000,
+     "completedAt": 1800000000000,
+     "completedExpiresAt": 1800000090000,
+     "contract": "MNQH27",
+     "contract_id": "SYNTH:MNQ:MNQH27",
+     "data_source": "synthetic",
+     "digest": "6686487d5427427f1c6ccb3bc7a114f1d7612452a4ffcdd6a34fc63c787dfb85",
+     "issuedAt": 1800000000000,
+     "metadata_verified": false,
+     "namespace": "synthetic",
+     "originalExpiresAt": 1800000015000,
+     "providerExpiresAt": 1800000015000,
+     "providerObservedAt": 1800000000000,
+     "publishedAt": 1800000000000,
+     "revision": 0,
+     "rollover_id": "roll:1",
+     "sequence": 1,
+     "serverLeaseExpiresAt": 1800000020000,
+     "session_id": "session:1",
+     "snapshot_id": "snapshot:1",
+     "supersedes_id": null,
+     "symbol": "MNQ",
+     "trading_date": "2027-01-15"
+    },
+    "payload": {
+     "contract": "MNQH27",
+     "expiresAt": 1800000015000,
+     "issuedAt": 1800000000000,
+     "lines": [
+      {
+       "category": "prior-day",
+       "color": "#d4af37",
+       "id": "drawing:111111111111111111111111",
+       "label": "pdh",
+       "price": 20005.25,
+       "style": 0,
+       "width": 2
+      },
+      {
+       "category": "prior-day",
+       "color": "#d4af37",
+       "id": "drawing:222222222222222222222222",
+       "label": "pdl",
+       "price": 20000,
+       "style": 0,
+       "width": 2
+      }
+     ],
+     "source": "synthetic",
+     "version": 1
+    },
+    "publication_event_seq": 1,
+    "purpose": "current_contextual_projection",
+    "readiness": "context_ready_analysis_pending",
+    "reason": "current",
+    "request_nonce": "request-nonce-currentness0000000",
+    "response": {
+     "at": 1800000000010,
+     "expiresAt": 1800000001010
+    },
+    "schema_version": 2,
+    "signature": "wCbjTyDju5An4poqrG6OoAhwKVz08hWOPST+Lafu98v1TihdD4mmeiBVXK3i1g6P/jv3U3z5nlmb9T/7EAVSmg==",
+    "states": {
+     "drawing:111111111111111111111111": "final",
+     "drawing:222222222222222222222222": "final"
+    },
+    "unavailable": [
+     "london",
+     "overnight",
+     "premarket",
+     "support",
+     "resistance",
+     "liquidity"
+    ],
+    "unsupported_zones": []
+   }
+  },
+  {
+   "name": "superseded",
+   "now": 1800000000010,
+   "value": {
+    "audience": "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "context_current": false,
+    "instance_id": "instance:vector:1",
+    "issuer": "synthetic-assistant",
+    "key_id": "5cd252fb0ce8932436faf8ccd1040981b89ee4ad6b9fe9e2a2b7e71aacb27cd3",
+    "publication_event_seq": 1,
+    "purpose": "current_contextual_projection",
+    "reason": "superseded",
+    "request_nonce": "request-nonce-superseded00000000",
+    "response": {
+     "at": 1800000000010,
+     "expiresAt": 1800000001010
+    },
+    "schema_version": 2,
+    "signature": "ItyjJOMaEz+MDja93srx3epTq5nTMPIUXAwj1/Xpzp1OL+3lwjHQ7/W8dFbJ3EPZOoTRa7Mw72IyHhYH3bQBFg=="
+   }
+  },
+  {
+   "name": "revision",
+   "now": 1800000000100,
+   "value": {
+    "audience": "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "context_current": true,
+    "instance_id": "instance:vector:1",
+    "issuer": "synthetic-assistant",
+    "key_id": "5cd252fb0ce8932436faf8ccd1040981b89ee4ad6b9fe9e2a2b7e71aacb27cd3",
+    "meta": {
+     "analysisAt": 1800000000100,
+     "asOf": 1800000000000,
+     "completedAt": 1800000000000,
+     "completedExpiresAt": 1800000090000,
+     "contract": "MNQH27",
+     "contract_id": "SYNTH:MNQ:MNQH27",
+     "data_source": "synthetic",
+     "digest": "9a44c4a34be326ba470632e39252fafd635b1e3b4a1f1737bb7b4b0bcc218b8b",
+     "issuedAt": 1800000000000,
+     "metadata_verified": false,
+     "namespace": "synthetic",
+     "originalExpiresAt": 1800000015000,
+     "providerExpiresAt": 1800000015000,
+     "providerObservedAt": 1800000000000,
+     "publishedAt": 1800000000100,
+     "revision": 1,
+     "rollover_id": "roll:1",
+     "sequence": 2,
+     "serverLeaseExpiresAt": 1800000020000,
+     "session_id": "session:1",
+     "snapshot_id": "snapshot:2",
+     "supersedes_id": "snapshot:1",
+     "symbol": "MNQ",
+     "trading_date": "2027-01-15"
+    },
+    "payload": {
+     "contract": "MNQH27",
+     "expiresAt": 1800000015000,
+     "issuedAt": 1800000000000,
+     "lines": [
+      {
+       "category": "prior-day",
+       "color": "#d4af37",
+       "id": "drawing:111111111111111111111111",
+       "label": "pdh",
+       "price": 20005.25,
+       "style": 0,
+       "width": 2
+      },
+      {
+       "category": "prior-day",
+       "color": "#d4af37",
+       "id": "drawing:222222222222222222222222",
+       "label": "pdl",
+       "price": 20000,
+       "style": 0,
+       "width": 2
+      }
+     ],
+     "source": "synthetic",
+     "version": 1
+    },
+    "publication_event_seq": 2,
+    "purpose": "current_contextual_projection",
+    "readiness": "full_analysis_ready",
+    "reason": "current",
+    "request_nonce": "request-nonce-revision0000000000",
+    "response": {
+     "at": 1800000000100,
+     "expiresAt": 1800000001100
+    },
+    "schema_version": 2,
+    "signature": "EL+G0WCXbfr+kjkJKQlxzpdqBtvIpeiBJXTFwpmRzBC8RVrswVPrwJOoxa4CqiUm4wI/HB9tzv7PAoB1dgEeiQ==",
+    "states": {
+     "drawing:111111111111111111111111": "final",
+     "drawing:222222222222222222222222": "final"
+    },
+    "unavailable": [
+     "london",
+     "overnight",
+     "premarket",
+     "support",
+     "resistance",
+     "liquidity"
+    ],
+    "unsupported_zones": []
+   }
+  },
+  {
+   "name": "invalidated",
+   "now": 1800000000100,
+   "value": {
+    "audience": "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "context_current": false,
+    "instance_id": "instance:vector:1",
+    "issuer": "synthetic-assistant",
+    "key_id": "5cd252fb0ce8932436faf8ccd1040981b89ee4ad6b9fe9e2a2b7e71aacb27cd3",
+    "publication_event_seq": 3,
+    "purpose": "current_contextual_projection",
+    "reason": "invalidated",
+    "request_nonce": "request-nonce-invalidated0000000",
+    "response": {
+     "at": 1800000000100,
+     "expiresAt": 1800000001100
+    },
+    "schema_version": 2,
+    "signature": "jnfWlPU+NPaes1huZi/V0ftNeaMXFYwC9m9DUij2L64g54HqnTXHkwLlDdSDSF9CM3ZdDxDSY5T/jS0QU477Zg=="
+   }
+  }
+ ],
+ "error": {
+  "value": {
+   "error": "MALFORMED_REQUEST",
+   "purpose": "projection_error",
+   "schema_version": 2
+  }
+ },
+ "identity": {
+  "contract": "MNQH27",
+  "contract_id": "SYNTH:MNQ:MNQH27",
+  "data_source": "synthetic",
+  "metadata_verified": false,
+  "namespace": "synthetic",
+  "rollover_id": "roll:1",
+  "session_id": "session:1",
+  "symbol": "MNQ",
+  "trading_date": "2027-01-15"
+ },
+ "note": "Synthetic contract v2 vectors. Test key and secret only.",
+ "pairing": {
+  "client_nonce": "client-nonce-vector-000001",
+  "offer": {
+   "audience": "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "instance_id": "instance:vector:1",
+   "key_id": "5cd252fb0ce8932436faf8ccd1040981b89ee4ad6b9fe9e2a2b7e71aacb27cd3",
+   "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaxfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpZP40Li/hp/m47n60p8D54WK84zV2sxXs7LtkBoN79R9Q==",
+   "purpose": "b06-fixture-pair-v1",
+   "server_nonce": "server-nonce-vector-000001"
+  },
+  "proof": "7d24c16c98a1c49fe6fc327097371427182d2847f72be9b0e1a032df19bdca74",
+  "secret_hex": "0101010101010101010101010101010101010101010101010101010101010101",
+  "signed_transcript": {
+   "audience": "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "client_nonce": "client-nonce-vector-000001",
+   "instance_id": "instance:vector:1",
+   "key_id": "5cd252fb0ce8932436faf8ccd1040981b89ee4ad6b9fe9e2a2b7e71aacb27cd3",
+   "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaxfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpZP40Li/hp/m47n60p8D54WK84zV2sxXs7LtkBoN79R9Q==",
+   "purpose": "b06-fixture-pair-v1",
+   "server_nonce": "server-nonce-vector-000001",
+   "signature": "PsyOi/GqEVsoe57bwUr8qeNXb5WI73SysPEXj0wo5Z6GqNeTC3Tp140lIYPxXxP2zPgJlQ9LseOnOmvT0thBjw=="
+  }
+ },
+ "requests": [
+  {
+   "name": "context",
+   "port": {
+    "audience": "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "identity": {
+     "contract": "MNQH27",
+     "contract_id": "SYNTH:MNQ:MNQH27",
+     "data_source": "synthetic",
+     "metadata_verified": false,
+     "namespace": "synthetic",
+     "rollover_id": "roll:1",
+     "session_id": "session:1",
+     "symbol": "MNQ",
+     "trading_date": "2027-01-15"
+    },
+    "instance_id": "instance:vector:1",
+    "operation": "projection",
+    "request_nonce": "request-nonce-context00000000000",
+    "target": null
+   },
+   "wire": "{\"audience\":\"chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"auth\":\"078e63eef673b1a4d7874b2314f7acc73debbf02b9d9b643d1c09ad3a8f1d82d\",\"identity\":{\"contract\":\"MNQH27\",\"contract_id\":\"SYNTH:MNQ:MNQH27\",\"data_source\":\"synthetic\",\"metadata_verified\":false,\"namespace\":\"synthetic\",\"rollover_id\":\"roll:1\",\"session_id\":\"session:1\",\"symbol\":\"MNQ\",\"trading_date\":\"2027-01-15\"},\"instance_id\":\"instance:vector:1\",\"nonce\":\"request-nonce-context00000000000\",\"operation\":\"projection\",\"purpose\":\"b06-fixture-request-v1\",\"target\":null}"
+  },
+  {
+   "name": "currentness",
+   "port": {
+    "audience": "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "identity": {
+     "contract": "MNQH27",
+     "contract_id": "SYNTH:MNQ:MNQH27",
+     "data_source": "synthetic",
+     "metadata_verified": false,
+     "namespace": "synthetic",
+     "rollover_id": "roll:1",
+     "session_id": "session:1",
+     "symbol": "MNQ",
+     "trading_date": "2027-01-15"
+    },
+    "instance_id": "instance:vector:1",
+    "operation": "currentness",
+    "request_nonce": "request-nonce-currentness0000000",
+    "target": {
+     "digest": "6686487d5427427f1c6ccb3bc7a114f1d7612452a4ffcdd6a34fc63c787dfb85",
+     "event": 1,
+     "snapshot_id": "snapshot:1"
+    }
+   },
+   "wire": "{\"audience\":\"chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"auth\":\"fca59edc55bcb94bd684454ca03bc10fe53586d3b3dc7eaabfb56ac301bcb436\",\"identity\":{\"contract\":\"MNQH27\",\"contract_id\":\"SYNTH:MNQ:MNQH27\",\"data_source\":\"synthetic\",\"metadata_verified\":false,\"namespace\":\"synthetic\",\"rollover_id\":\"roll:1\",\"session_id\":\"session:1\",\"symbol\":\"MNQ\",\"trading_date\":\"2027-01-15\"},\"instance_id\":\"instance:vector:1\",\"nonce\":\"request-nonce-currentness0000000\",\"operation\":\"currentness\",\"purpose\":\"b06-fixture-request-v1\",\"target\":{\"digest\":\"6686487d5427427f1c6ccb3bc7a114f1d7612452a4ffcdd6a34fc63c787dfb85\",\"event\":1,\"snapshot_id\":\"snapshot:1\"}}"
+  },
+  {
+   "name": "superseded",
+   "port": {
+    "audience": "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "identity": {
+     "contract": "MNQH27",
+     "contract_id": "SYNTH:MNQ:MNQH27",
+     "data_source": "synthetic",
+     "metadata_verified": false,
+     "namespace": "synthetic",
+     "rollover_id": "roll:1",
+     "session_id": "session:1",
+     "symbol": "MNQ",
+     "trading_date": "2027-01-15"
+    },
+    "instance_id": "instance:vector:1",
+    "operation": "currentness",
+    "request_nonce": "request-nonce-superseded00000000",
+    "target": {
+     "digest": "0000000000000000000000000000000000000000000000000000000000000000",
+     "event": 1,
+     "snapshot_id": "snapshot:1"
+    }
+   },
+   "wire": "{\"audience\":\"chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"auth\":\"648cf52300f766b07e3826975691fbca7523856d7f3cdcb56cc5a4c6c4c81051\",\"identity\":{\"contract\":\"MNQH27\",\"contract_id\":\"SYNTH:MNQ:MNQH27\",\"data_source\":\"synthetic\",\"metadata_verified\":false,\"namespace\":\"synthetic\",\"rollover_id\":\"roll:1\",\"session_id\":\"session:1\",\"symbol\":\"MNQ\",\"trading_date\":\"2027-01-15\"},\"instance_id\":\"instance:vector:1\",\"nonce\":\"request-nonce-superseded00000000\",\"operation\":\"currentness\",\"purpose\":\"b06-fixture-request-v1\",\"target\":{\"digest\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"event\":1,\"snapshot_id\":\"snapshot:1\"}}"
+  },
+  {
+   "name": "revision",
+   "port": {
+    "audience": "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "identity": {
+     "contract": "MNQH27",
+     "contract_id": "SYNTH:MNQ:MNQH27",
+     "data_source": "synthetic",
+     "metadata_verified": false,
+     "namespace": "synthetic",
+     "rollover_id": "roll:1",
+     "session_id": "session:1",
+     "symbol": "MNQ",
+     "trading_date": "2027-01-15"
+    },
+    "instance_id": "instance:vector:1",
+    "operation": "projection",
+    "request_nonce": "request-nonce-revision0000000000",
+    "target": null
+   },
+   "wire": "{\"audience\":\"chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"auth\":\"4577bd25e45f214a50305e40e38d570416153bdb504cb4330a27386c15d9b787\",\"identity\":{\"contract\":\"MNQH27\",\"contract_id\":\"SYNTH:MNQ:MNQH27\",\"data_source\":\"synthetic\",\"metadata_verified\":false,\"namespace\":\"synthetic\",\"rollover_id\":\"roll:1\",\"session_id\":\"session:1\",\"symbol\":\"MNQ\",\"trading_date\":\"2027-01-15\"},\"instance_id\":\"instance:vector:1\",\"nonce\":\"request-nonce-revision0000000000\",\"operation\":\"projection\",\"purpose\":\"b06-fixture-request-v1\",\"target\":null}"
+  },
+  {
+   "name": "invalidated",
+   "port": {
+    "audience": "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "identity": {
+     "contract": "MNQH27",
+     "contract_id": "SYNTH:MNQ:MNQH27",
+     "data_source": "synthetic",
+     "metadata_verified": false,
+     "namespace": "synthetic",
+     "rollover_id": "roll:1",
+     "session_id": "session:1",
+     "symbol": "MNQ",
+     "trading_date": "2027-01-15"
+    },
+    "instance_id": "instance:vector:1",
+    "operation": "currentness",
+    "request_nonce": "request-nonce-invalidated0000000",
+    "target": {
+     "digest": "6686487d5427427f1c6ccb3bc7a114f1d7612452a4ffcdd6a34fc63c787dfb85",
+     "event": 1,
+     "snapshot_id": "snapshot:1"
+    }
+   },
+   "wire": "{\"audience\":\"chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"auth\":\"b6e37777dbd4fc2c787cf5e5ae8b99b96d75b1e0b7cda777cd6d790b3a092e63\",\"identity\":{\"contract\":\"MNQH27\",\"contract_id\":\"SYNTH:MNQ:MNQH27\",\"data_source\":\"synthetic\",\"metadata_verified\":false,\"namespace\":\"synthetic\",\"rollover_id\":\"roll:1\",\"session_id\":\"session:1\",\"symbol\":\"MNQ\",\"trading_date\":\"2027-01-15\"},\"instance_id\":\"instance:vector:1\",\"nonce\":\"request-nonce-invalidated0000000\",\"operation\":\"currentness\",\"purpose\":\"b06-fixture-request-v1\",\"target\":{\"digest\":\"6686487d5427427f1c6ccb3bc7a114f1d7612452a4ffcdd6a34fc63c787dfb85\",\"event\":1,\"snapshot_id\":\"snapshot:1\"}}"
+  }
+ ]
+}
