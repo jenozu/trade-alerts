@@ -15,11 +15,11 @@ test('full: exact contract, six signed rows, eight level slots, contextual evide
   await expect(p.getByTestId('b03-header')).toContainText('09:28:00 ET');
   await expect(p.locator('[data-testid^="b03-snr-"]')).toHaveCount(6);
   await expect(p.locator('[data-testid^="b03-level-"]')).toHaveCount(8);
-  await expect(p.getByTestId('b03-snr-5m')).toContainText('+1.2500001');
-  await expect(p.getByTestId('b03-snr-5m')).toContainText('bullish');
-  await expect(p.getByTestId('b03-snr-15m')).toContainText('neutral');
-  await expect(p.getByTestId('b03-snr-30m')).toContainText('neutral');
-  await expect(p.getByTestId('b03-snr-4h')).toContainText('-1.2500001');
+  await expect(p.getByTestId('b03-snr-5m')).toContainText('+1.25');
+  await expect(p.getByTestId('b03-snr-5m')).toContainText('Bullish');
+  await expect(p.getByTestId('b03-snr-15m')).toContainText('Neutral');
+  await expect(p.getByTestId('b03-snr-30m')).toContainText('Neutral');
+  await expect(p.getByTestId('b03-snr-4h')).toContainText('-1.25');
   await expect(p.getByTestId('b03-structure')).toContainText('bearish CHoCH');
   await expect(p.getByTestId('b03-structure')).toContainText('no frame, including a CHoCH, sets bias');
   await expect(p.getByTestId('b03-level-pdh')).toContainText('20,100.00');
@@ -54,7 +54,7 @@ test('independent withholding does not erase unrelated valid context',async({pag
   await expect(p.getByTestId('b03-level-pmh')).toContainText('developing');
   p=await open(page,'disagreement');
   await expect(p.getByTestId('b03-snr-5m')).toContainText('WITHHELD');
-  await expect(p.getByTestId('b03-snr-5m')).not.toContainText('+1.2500001');
+  await expect(p.getByTestId('b03-snr-5m')).not.toContainText('+1.25');
   await expect(p.getByTestId('b03-snr-1m')).toContainText('-2');
 });
 test('invalid envelopes and unavailable report fail closed',async({page})=>{
@@ -73,4 +73,24 @@ test('narrow viewport avoids page overflow and no network beyond fixture and loc
   await expect(p.getByTestId('b03-scenarios')).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   expect(nonlocal).toEqual([]);
+});
+
+test('card geometry, unrounded classification and independent confirmation',async({page})=>{
+  const p=await open(page,'full');
+  const grid=p.getByTestId('b03-frame-grid');
+  const cards=grid.locator('article');
+  await expect(cards).toHaveCount(6);
+  await expect(cards.locator('small:first-child')).toHaveText(['1M','5M','15M','30M','1H','4H']);
+  await expect(cards.nth(1).locator('strong')).toHaveText('+1.25');
+  await expect(cards.nth(1).locator('strong')).toHaveAttribute('title','1.2500001');
+  await expect(cards.nth(1).locator('strong')).toHaveClass(/bullish/);
+  await expect(cards.nth(2).locator('strong')).toHaveClass(/neutral/);
+  await expect(cards.nth(3).locator('strong')).toHaveText('0.00');
+  await expect(cards.nth(5).locator('strong')).toHaveClass(/bearish/);
+  await expect(p.getByTestId('b03-snr')).toContainText('SNR alone never confirms entry');
+  expect(await grid.evaluate(e=>getComputedStyle(e).gridTemplateColumns.split(' ').length)).toBe(6);
+  await page.screenshot({path:'b03-preview/evidence/synthetic-desktop.png',fullPage:true});
+  await page.setViewportSize({width:390,height:844});
+  expect(await grid.evaluate(e=>getComputedStyle(e).gridTemplateColumns.split(' ').length)).toBe(3);
+  await page.screenshot({path:'b03-preview/evidence/synthetic-mobile.png',fullPage:true});
 });
