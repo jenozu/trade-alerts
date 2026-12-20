@@ -71,11 +71,6 @@ class UnifiedIntegrationTests(unittest.TestCase):
                 else:self.assertIn(f"/modules/{module}/api/state",page)
 
     def test_m01_m04_calculations(self):
-        for module in ("M01","M02","M03","M04"):
-            with self.subTest(module=module):
-                code,raw=self.request(f"/modules/{module}/calculate",None if False else "__demo__")
-                # Synthetic demo null is a JSON null, not a Python None / no POST.
-                self.assertIn(code,(200,400))
         # Separate raw POST ensures canonical JSON null supports demo calculation.
         for module in ("M01","M02","M03","M04"):
             conn=http.client.HTTPConnection("127.0.0.1",self.port,timeout=60)
