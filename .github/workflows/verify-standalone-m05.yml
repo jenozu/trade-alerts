@@ -1,0 +1,26 @@
+name: Verify standalone M05
+on:
+  push:
+    branches: [feat/modular-m05-standalone]
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: PYTHONPATH=. python standalone/m05/test_monitor.py
+      - run: pip install playwright
+      - run: python -m playwright install --with-deps chromium
+      - run: |
+          python standalone/m05/app.py > m05-server.log 2>&1 &
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8055/ >/dev/null && break; sleep 1; done
+          python standalone/m05/browser_test.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: m05-browser-evidence
+          path: |
+            m05-browser.png
+            m05-server.log
