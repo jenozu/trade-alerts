@@ -102,6 +102,9 @@ def snr_readings():
 def market_context(bars=None, as_of=None):
     """No fixed 'validated' levels: calculate from supplied synthetic session bars."""
     now = as_of or utc_now()
+    # Align demo synthetic candles to exchange minute boundaries before calculating extrema.
+    if bars is None:
+        now = now.replace(second=0, microsecond=0)
     source = bars if bars is not None else synthetic_bars(1200, now - timedelta(minutes=1200))
     levels = calculate_session_levels(source, now)
     return {"instrument": "MNQ synthetic practice", "contract": "SYNTH:MNQ:DEMO",
