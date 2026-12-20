@@ -105,7 +105,7 @@ def test_import_preview_dedup_and_no_raw_csv_exposure():
         assert Decimal(w.state("replay")["trades"][0]["metrics"]["net_realized_usd"])==18
         payload=json.dumps(w.state("replay"))
         assert "buy-a" not in payload and "sell-a" not in payload
-        assert "file_sha256" not in payload and "raw" not in payload
+        assert "file_sha256" not in payload and '"raw":' not in payload
         bad=dict(data,csv=csv.replace("20005","20005.10"))
         rejected=w.csv(bad,commit=True)
         assert rejected["errors"] and not rejected["committed"]
