@@ -138,6 +138,10 @@ class Workbench:
             v["practice"]["trade"] = self._trade_view(v["practice"]["trade"]["trade_id"])
         return v
 
+    def practice_view(self):
+        with self._lock:
+            return self._practice_view()
+
     def replay_action(self, payload):
         with self._lock:
             if not hasattr(self, "_practice") or self._practice is None:
