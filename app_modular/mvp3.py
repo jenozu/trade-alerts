@@ -1,0 +1,129 @@
+"""MVP3 workbench adapter: authoritative journal/analytics, no provider or order APIs.
+
+The modular host can mount this adapter without modifying MVP1/MVP2 engines.
+Synthetic replay trades and explicitly verified manual actual records stay separate.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import RLock
+
+from src.journal_csv import preview_csv, import_csv
+from src.performance_analytics import PerformanceAnalytics
+from src.session_storage import SessionStorage
+from src.trading_journal import TradingJournal
+
+SYNTHETIC_MNQ = {
+    "symbol": "MNQ", "contract_id": "SYNTH:MNQ:MVP3",
+    "contract_name": "MNQZ26", "tick_size": 0.25, "tick_value": 0.5,
+    "point_multiplier": 2, "currency": "USD", "rollover_id": "synthetic-mvp3",
+    "data_source": "synthetic", "metadata_verified": False,
+}
+CATEGORIES = ("actual", "replay", "hypothetical")
+GROUPS = ("setup", "direction", "trading_date", "time_of_day", "day_of_week",
+          "confirmation_status", "adherence", "observation")
+MAX_CSV_BYTES = 1_000_000
+
+
+class Workbench:
+    """One local SessionStorage writer. Default is disposable, never provider-enabled."""
+
+    def __init__(self, directory=None):
+        self._temp = TemporaryDirectory(prefix="mnq-mvp3-") if directory is None else None
+        self.directory = Path(self._temp.name if self._temp else directory)
+        self._lock = RLock()
+        self.storage = SessionStorage(self.directory)
+        self.journal = TradingJournal(self.storage)
+        self.analytics = PerformanceAnalytics(self.journal)
+
+    def close(self):
+        with self._lock:
+            self.storage.close()
+            if self._temp:
+                self._temp.cleanup()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
+
+    @staticmethod
+    def cutoff():
+        return datetime.now(timezone.utc).isoformat()
+
+    def create(self, payload):
+        category = payload["category"]
+        if category not in CATEGORIES:
+            raise ValueError("explicit category required")
+        instrument = SYNTHETIC_MNQ if category != "actual" else payload["instrument"]
+        if category == "actual" and instrument.get("data_source") == "synthetic":
+            raise ValueError("actual trades cannot use synthetic metadata")
+        with self._lock:
+            tid = self.journal.create(
+                category=category, instrument=instrument, direction=payload["direction"],
+                setup=payload.get("setup"), planned_at=payload.get("planned_at"),
+                planned_entry=payload.get("planned_entry"), planned_stop=payload.get("planned_stop"),
+                planned_quantity=payload.get("planned_quantity"),
+                planned_targets=payload.get("planned_targets", []),
+                reasoning=payload.get("reasoning"),
+            )
+            return self.journal.get(tid)
+
+    def fill(self, payload):
+        with self._lock:
+            tid = payload["trade_id"]
+            fields = {k: payload[k] for k in ("side", "quantity", "price", "executed_at")
+                      if k in payload}
+            for key in ("commission", "fees", "reason", "fill_id"):
+                if key in payload:
+                    fields[key] = payload[key]
+            self.journal.add_fill(tid, **fields)
+            return self.journal.get(tid)
+
+    def note(self, payload):
+        with self._lock:
+            tid = payload["trade_id"]
+            self.journal.add_note(tid, text=payload["text"],
+                                  observations=payload.get("observations", []),
+                                  setup=payload.get("setup"))
+            return self.journal.get(tid)
+
+    def stop(self, payload):
+        with self._lock:
+            tid = payload["trade_id"]
+            self.journal.add_stop(tid, changed_at=payload["changed_at"],
+                                  stop=payload["stop"], reason=payload.get("reason"))
+            return self.journal.get(tid)
+
+    def csv(self, payload, *, commit=False):
+        with self._lock:
+            raw = payload["csv"]
+            if not isinstance(raw, str) or len(raw.encode("utf-8")) > MAX_CSV_BYTES:
+                raise ValueError("CSV must be UTF-8 text under 1 MB")
+            options = {k: payload[k] for k in ("mapping", "source", "scope", "zone",
+                        "side_mapping", "timestamp_format", "delimiter") if k in payload}
+            result = (import_csv if commit else preview_csv)(
+                self.journal, payload["trade_id"], raw.encode("utf-8"), **options)
+            # Preview includes raw CSV provenance; never return this over HTTP.
+            return {"errors": result["errors"],
+                    "counts": {status: sum(row["status"] == status for row in result["rows"])
+                               for status in ("new", "imported", "duplicate", "invalid")},
+                    "committed": commit and not bool(result["errors"])}
+
+    def state(self, category="replay", group_by=None):
+        if category not in CATEGORIES:
+            raise ValueError("invalid category")
+        if group_by is not None and group_by not in GROUPS:
+            raise ValueError("unsupported grouping dimension")
+        with self._lock:
+            cutoff = self.cutoff()
+            report = self.analytics.report(category=category, cutoff_utc=cutoff,
+                                           group_by=group_by)
+            return {"category": category, "cutoff": cutoff,
+                    "trades": self.journal.list(category=category),
+                    "report": report, "persistence": "local" if self._temp is None else "disposable",
+                    "safety": {"provider_enabled": False, "orders_enabled": False,
+                               "actual_provider_recording_enabled": False}}
