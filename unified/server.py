@@ -47,7 +47,7 @@ def handler_for_unified(workbench, *, port=8870):
     journal = handler_for(workbench, mode="journal", port=port)
     analytics = handler_for(workbench, mode="analytics", port=port)
 
-    class Handler(BaseHTTPRequestHandler):
+    class Handler(journal):
         def log_message(self, *_):
             pass
 
@@ -68,6 +68,12 @@ def handler_for_unified(workbench, *, port=8870):
         def respond(self, obj, code=200):
             self.headers_for(code, "application/json; charset=utf-8",
                              json.dumps(obj, allow_nan=False).encode("utf-8"))
+
+        def _local(self):
+            return self.local_host()
+
+        def _write_allowed(self):
+            return self.local_host() and self.local_origin()
 
         def local_host(self):
             return self.headers.get("Host", "") in (
