@@ -1,0 +1,46 @@
+name: Verify modular MVP1 context successor
+on:
+  push:
+    branches: [feat/mvp1-context-calculation-successor]
+  pull_request:
+    paths:
+      - 'app_modular/**'
+      - 'tests/modular_app/**'
+      - '.github/workflows/verify-modular-mvp1.yml'
+permissions:
+  contents: read
+jobs:
+  modular:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Run focused tests
+        run: python -m unittest discover -s tests/modular_app -p 'test_*.py' -v
+      - name: Compile application
+        run: python -m py_compile app_modular/server.py app_modular/context_levels.py
+      - name: Loopback HTTP smoke
+        shell: bash
+        run: |
+          python app_modular/server.py > /tmp/modular-app.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..30}; do
+            if python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/api/health', timeout=1)" 2>/dev/null; then break; fi
+            sleep 1
+          done
+          python - <<'PY'
+          import json, urllib.request
+          root = 'http://127.0.0.1:8765'
+          health=json.load(urllib.request.urlopen(root+'/api/health'))
+          assert health['loopback_only'] and not health['orders_enabled'] and not health['provider_enabled']
+          state=json.load(urllib.request.urlopen(root+'/api/state'))
+          assert len(state['snr']['readings']) == 6
+          assert len(state['context']['levels']) == 8
+          assert all(x['status'] != 'validated' for x in state['context']['levels'])
+          assert all(x['price'] is None for x in state['context']['levels'] if x['status']=='unavailable')
+          print('HTTP smoke: health safe; six SNR; eight availability-gated session levels')
+          PY
