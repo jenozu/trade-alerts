@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
+from app_modular.context_levels import calculate_session_levels
 
 ROOT = Path(__file__).resolve().parent
 STATIC = ROOT / "static"
@@ -98,20 +99,17 @@ def snr_readings():
     return {"threshold": THRESHOLD, "readings": result, "alignment": {"intraday": align(low), "higher_timeframe": align(high)}}
 
 
-def market_context():
-    p = 18550.0
-    return {"instrument": "MNQ synthetic practice", "contract": "SYNTH:MNQ:DEMO", "freshness": "fresh synthetic", "levels": [
-        {"label": "PDH", "kind": "previous day high", "price": p + 42.0, "status": "validated"},
-        {"label": "PDL", "kind": "previous day low", "price": p - 38.0, "status": "validated"},
-        {"label": "LOH", "kind": "London high", "price": p + 28.0, "status": "validated"},
-        {"label": "LOL", "kind": "London low", "price": p - 24.0, "status": "validated"},
-        {"label": "ONH", "kind": "overnight high", "price": p + 19.0, "status": "validated"},
-        {"label": "ONL", "kind": "overnight low", "price": p - 17.0, "status": "validated"},
-        {"label": "PMH", "kind": "premarket high", "price": p + 14.0, "status": "validated"},
-        {"label": "PML", "kind": "premarket low", "price": p - 13.0, "status": "validated"},
-        {"label": "R1", "kind": "significant resistance", "price": p + 9.0, "status": "validated"},
-        {"label": "S1", "kind": "significant support", "price": p - 8.0, "status": "validated"},
-    ]}
+def market_context(bars=None, as_of=None):
+    """No fixed 'validated' levels: calculate from supplied synthetic session bars."""
+    now = as_of or utc_now()
+    source = bars if bars is not None else synthetic_bars(1200, now - timedelta(minutes=1200))
+    levels = calculate_session_levels(source, now)
+    return {"instrument": "MNQ synthetic practice", "contract": "SYNTH:MNQ:DEMO",
+            "freshness": "synthetic; session coverage verified per level",
+            "levels": levels, "structural_levels": [],
+            "structural_status": "unavailable: no approved validated selection",
+            "mode": "synthetic_only"}
+
 
 
 def premarket():
@@ -126,7 +124,7 @@ class DrawingRegistry:
         return list(self._items.values())
     def sync(self, levels):
         with self._lock:
-            self._items = {x["label"]: {"id": "synthetic:" + x["label"], "label": x["label"], "price": x["price"], "owner": "assistant", "source": "synthetic", "protected": True} for x in levels}
+            self._items = {x["label"]: {"id": "synthetic:" + x["label"], "label": x["label"], "price": x["price"], "owner": "assistant", "source": "synthetic", "protected": True} for x in levels if x.get("status") == "completed" and x.get("price") is not None}
             return self.list()
     def clear(self):
         with self._lock: self._items.clear()
