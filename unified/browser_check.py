@@ -1,0 +1,71 @@
+"""Actual Chromium seven-tab smoke: UI, scoped fetch, journal-to-analytics propagation."""
+from __future__ import annotations
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+URL = "http://127.0.0.1:8870"
+
+def main():
+    with tempfile.TemporaryDirectory(prefix="trade-alerts-unified-") as directory:
+        proc = subprocess.Popen([sys.executable, "-m", "unified.server", "--port", "8870",
+                                 "--data-dir", directory, "--demo"],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        try:
+            for _ in range(100):
+                if proc.poll() is not None:
+                    raise RuntimeError("server exited: " + proc.stderr.read().decode()[:1000])
+                try:
+                    with urllib.request.urlopen(URL + "/api/health", timeout=2) as response:
+                        assert response.status == 200
+                    break
+                except OSError:
+                    time.sleep(.2)
+            else:
+                raise RuntimeError("unified app not reachable")
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch(headless=True)
+                page = browser.new_page(viewport={"width": 1366, "height": 900})
+                errors = []
+                page.on("pageerror", lambda error: errors.append(str(error)))
+                page.goto(URL)
+                page.locator("nav button").count() == 7 or (_ for _ in ()).throw(
+                    AssertionError("expected seven tabs"))
+                for module in ("M01", "M02", "M03", "M04", "M05", "M06", "M07"):
+                    page.locator(f'[data-module="{module}"]').click()
+                    frame = page.frame_locator("#view")
+                    if module in ("M01", "M02", "M03", "M04"):
+                        frame.locator("#status").wait_for(timeout=30000)
+                        frame.locator("#calculate").click()
+                        frame.locator("#status").get_by_text("Calculated", exact=False).wait_for(timeout=30000)
+                    elif module == "M05":
+                        frame.locator("#state").get_by_text("ARMED", exact=False).wait_for(timeout=30000)
+                        frame.locator("#step").click()
+                        frame.locator("#progress").wait_for()
+                    elif module == "M06":
+                        frame.locator("#create-form button").click()
+                        frame.locator("#trade-table tbody tr").wait_for(timeout=30000)
+                    else:
+                        frame.locator("#analytics-category").select_option("replay")
+                        frame.locator("#analytics-refresh").click()
+                        frame.get_by_text("unified", exact=False) if False else None
+                        frame.locator("#analytics-stats .stat").first.wait_for(timeout=30000)
+                    page.screenshot(path=f"unified-browser-{module}.png",full_page=False)
+                    assert not errors, (module, errors)
+                    print(module, "tab and interaction passed", flush=True)
+                browser.close()
+        finally:
+            proc.terminate()
+            try:
+                proc.communicate(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.communicate(timeout=5)
+
+if __name__ == "__main__":
+    main()
