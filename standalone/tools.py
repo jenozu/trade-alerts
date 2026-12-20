@@ -34,11 +34,7 @@ def calculate(module, payload=None):
 def handler(module):
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
-            page = """<!doctype html><meta charset=utf-8><title>Standalone tool</title>
-<style>body{font:16px system-ui;max-width:1000px;margin:40px auto;padding:20px;background:#101827;color:#eee}textarea,pre{width:100%;background:#202b3c;color:#eee;padding:12px;white-space:pre-wrap}button{padding:12px;margin:8px}</style>
-<h1>MODULE — standalone synthetic / saved snapshot</h1><p>No live connection or orders. Paste canonical JSON or leave blank for demo.</p>
-<textarea id="input" rows="8"></textarea><button onclick="run()">Calculate</button><pre id="out"></pre>
-<script>async function run(){try{let r=await fetch('/calculate',{method:'POST',headers:{'Content-Type':'application/json'},body:document.getElementById('input').value||'null'});document.getElementById('out').textContent=JSON.stringify(await r.json(),null,2)}catch(e){document.getElementById('out').textContent=String(e)}}run()</script>""".replace("MODULE",module)
+            page = (Path(__file__).parent / "visual.html").read_text(encoding="utf-8").replace("__MODULE__",module)
             self.send_response(200); self.send_header("Content-Type","text/html; charset=utf-8"); self.end_headers(); self.wfile.write(page.encode())
         def do_POST(self):
             try:
