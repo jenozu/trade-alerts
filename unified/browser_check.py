@@ -40,6 +40,8 @@ def main():
                     page.locator(f'[data-module="{module}"]').click()
                     frame = page.frame_locator("#view")
                     if module in ("M01", "M02", "M03", "M04"):
+                        frame.locator("#status").wait_for(timeout=30000)
+                        frame.locator("#calculate").click()
                         frame.locator("#status").get_by_text("Calculated", exact=False).wait_for(timeout=30000)
                     elif module == "M05":
                         frame.locator("#state").get_by_text("ARMED", exact=False).wait_for(timeout=30000)
