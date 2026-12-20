@@ -51,15 +51,27 @@ def handler_for_unified(workbench, *, port=8870):
         def log_message(self, *_):
             pass
 
+        def _headers(self, code, length, kind="application/json; charset=utf-8"):
+            """Preserve original MVP3 response semantics; allow same-origin module frames."""
+            self.send_response(code)
+            for name, value in (
+                ("Content-Type", kind), ("Content-Length", str(length)),
+                ("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"),
+                ("Referrer-Policy", "no-referrer"), ("X-Frame-Options", "SAMEORIGIN"),
+                ("Content-Security-Policy", "frame-ancestors 'self'; object-src 'none'; base-uri 'none'"),
+            ):
+                self.send_header(name, value)
+            self.end_headers()
+
         def headers_for(self, code, kind, body):
             self.send_response(code)
             for key, value in (
                 ("Content-Type", kind), ("Content-Length", str(len(body))),
                 ("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"),
-                ("X-Frame-Options", "DENY"), ("Referrer-Policy", "no-referrer"),
+                ("X-Frame-Options", "SAMEORIGIN"), ("Referrer-Policy", "no-referrer"),
                 ("Content-Security-Policy", "default-src 'self' 'unsafe-inline'; "
                  "connect-src 'self'; img-src 'self' data:; object-src 'none'; "
-                 "frame-ancestors 'none'; base-uri 'none'"),
+                 "frame-ancestors 'self'; base-uri 'none'"),
             ):
                 self.send_header(key, value)
             self.end_headers()
