@@ -24,7 +24,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install focused test dependency
-        run: python -m pip install 'pytest>=8,<10'
+        run: python -m pip install 'pytest>=8,<10' 'tzdata>=2024.1'
       - name: MVP3 end-to-end synthetic workbench
         run: python -m pytest -q tests/modular_app/test_mvp3_workbench.py
       - name: Existing journal, analytics and replay regressions
@@ -48,6 +48,6 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install focused test dependency
-        run: python -m pip install 'pytest>=8,<10'
+        run: python -m pip install 'pytest>=8,<10' 'tzdata>=2024.1'
       - name: MVP3 synthetic Windows workflow
         run: python -m pytest -q tests/modular_app/test_mvp3_workbench.py tests/test_trading_journal.py tests/test_performance_analytics.py
