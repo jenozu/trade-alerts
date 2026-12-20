@@ -1,0 +1,26 @@
+name: MVP2 synthetic strategy monitor
+on:
+  push:
+    branches:
+      - feat/c01-c07-mvp2-strategy-monitor
+  pull_request:
+    paths:
+      - app_modular/strategy_monitor.py
+      - tests/modular_app/test_strategy_monitor.py
+      - .github/workflows/verify-mvp2-strategy-monitor.yml
+permissions:
+  contents: read
+jobs:
+  offline-monitor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Compile and run synthetic practice suite
+        run: |
+          python -m py_compile app_modular/strategy_monitor.py tests/modular_app/test_strategy_monitor.py
+          python -m unittest discover -s tests/modular_app -p 'test_strategy_monitor.py' -v
+          python -m app_modular.strategy_monitor
