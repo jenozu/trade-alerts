@@ -70,7 +70,7 @@ def handler_for(workbench):
                 elif route.path == "/api/replay/sessions":
                     self.respond({"sessions": workbench.replay_sessions()})
                 elif route.path == "/api/replay/view":
-                    self.respond({"replay": workbench._practice_view()})
+                    self.respond({"replay": workbench.practice_view()})
                 else:
                     self.respond({"error": "not found"}, 404)
             except (KeyError, TypeError, ValueError) as exc:
