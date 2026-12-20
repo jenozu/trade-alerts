@@ -1,0 +1,21 @@
+name: Verify standalone M06 M07
+on:
+  pull_request:
+    branches: [modular]
+    paths:
+      - 'standalone_mvp3/**'
+      - '.github/workflows/verify-standalone-m06-m07.yml'
+  push:
+    branches: [feat/standalone-m06-m07]
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - run: pip install playwright tzdata
+      - run: python -m playwright install --with-deps chromium
+      - run: python -m standalone_mvp3.browser_check
