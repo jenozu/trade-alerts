@@ -83,7 +83,7 @@ def aggregate(bars, size):
 
 
 def snr_readings():
-    one = synthetic_bars(1200)
+    one = synthetic_bars(4500, utc_now().replace(second=0, microsecond=0) - timedelta(minutes=4500))
     result = []
     for tf, size in (("1m", 1), ("5m", 5), ("15m", 15), ("30m", 30), ("1h", 60), ("4h", 240)):
         bars = aggregate(one, size)
