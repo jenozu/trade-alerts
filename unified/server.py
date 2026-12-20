@@ -9,6 +9,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from standalone.tools import calculate
+from unified.scoping import scoped_html
 from standalone_mvp3.mvp3 import Workbench
 from standalone_mvp3.server import handler_for
 
@@ -111,6 +112,7 @@ def handler_for_unified(workbench, *, port=8870):
                     body = file.read_text(encoding="utf-8")
                     if module in MODULES[:4]:
                         body = body.replace("__MODULE__", module)
+                    body = scoped_html(body, module)
                     return self.headers_for(200, "text/html; charset=utf-8",
                                             body.encode("utf-8"))
                 if module == "M05" and inner == "/snapshot":
