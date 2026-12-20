@@ -8,7 +8,10 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
-from app_modular.context_levels import calculate_session_levels
+try:
+    from app_modular.context_levels import calculate_session_levels
+except ModuleNotFoundError:
+    from context_levels import calculate_session_levels
 
 ROOT = Path(__file__).resolve().parent
 STATIC = ROOT / "static"
