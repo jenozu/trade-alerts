@@ -92,7 +92,7 @@ class Workbench:
                 if key in payload:
                     fields[key] = payload[key]
             self.journal.add_fill(tid, **fields)
-            return self.journal.get(tid)
+            return self._trade_view(tid)
 
     def note(self, payload):
         with self._lock:
@@ -205,6 +205,17 @@ class Workbench:
             cutoff = self.cutoff()
             report = self.analytics.report(category=category, cutoff_utc=cutoff,
                                            group_by=group_by)
+            # Public projection strips internal decision references, instrument
+            # metadata from raw source CSV, and per-fill provenance.
+            report["rows"] = [{
+                "trade_id": r["trade_id"], "category": r["category"],
+                "dimensions": r["dimensions"], "metrics": r["metrics"],
+                "execution": r["execution"], "excursion": r["excursion"],
+                "observation_counts": r["observation_counts"],
+                "has_user_note": r["has_user_note"],
+                "user_reported_followed_plan": r["user_reported_followed_plan"],
+                "realized_events": r["realized_events"],
+            } for r in report["rows"]]
             safe = [self._trade_view(t["trade_id"]) for t in self.journal.list(category=category)]
             return {"category": category, "cutoff": cutoff,
                     "trades": safe,
