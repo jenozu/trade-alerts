@@ -54,6 +54,17 @@ class Workbench:
     def cutoff():
         return datetime.now(timezone.utc).isoformat()
 
+    def _trade_view(self, trade_id):
+        t = self.journal.get(trade_id)
+        return {"trade_id": t["trade_id"], "category": t["category"],
+                "direction": t["direction"], "setup": t["setup"],
+                "plan": t["plan"], "metrics": t["metrics"],
+                "fills": [{k: f.get(k) for k in
+                           ("fill_id", "side", "executed_at", "price", "quantity",
+                            "commission", "fees", "reason")} for f in t["fills"]],
+                "notes": [{"text": n["text"], "observations": n["observations"]}
+                          for n in t["notes"]]}
+
     def create(self, payload):
         category = payload["category"]
         if category not in CATEGORIES:
@@ -70,7 +81,7 @@ class Workbench:
                 planned_targets=payload.get("planned_targets", []),
                 reasoning=payload.get("reasoning"),
             )
-            return self.journal.get(tid)
+            return self._trade_view(tid)
 
     def fill(self, payload):
         with self._lock:
@@ -98,6 +109,78 @@ class Workbench:
                                   stop=payload["stop"], reason=payload.get("reason"))
             return self.journal.get(tid)
 
+    def replay_sessions(self):
+        from src.market_replay import MarketReplay
+        with self._lock:
+            return [{"session_id": s["session_id"], "contract": s["instrument"]["contract_name"],
+                     "opened_at": s["opened_at"]} for s in MarketReplay.sessions(self.storage)]
+
+    def start_replay(self, session_id, *, start=None, commission=None, fees=None):
+        from src.blind_practice import BlindPractice
+        with self._lock:
+            self._practice = BlindPractice(
+                self.storage, session_id, start=start,
+                commission_per_contract=commission, fee_per_contract=fees)
+            return self._practice_view()
+
+    def resume_replay(self, attempt_id):
+        from src.blind_practice import BlindPractice
+        with self._lock:
+            self._practice = BlindPractice(self.storage, attempt_id=attempt_id)
+            return self._practice_view()
+
+    def _practice_view(self):
+        if not hasattr(self, "_practice") or self._practice is None:
+            return None
+        v = self._practice.view()
+        # Suppress embedded raw journal fill provenance in blind and guided views.
+        if v.get("practice") and v["practice"].get("trade"):
+            v["practice"]["trade"] = self._trade_view(v["practice"]["trade"]["trade_id"])
+        return v
+
+    def replay_action(self, payload):
+        with self._lock:
+            if not hasattr(self, "_practice") or self._practice is None:
+                raise ValueError("start or resume a replay first")
+            p = self._practice
+            action = payload["action"]
+            if action == "step":
+                p.step_candle()
+            elif action == "event":
+                p.step_event()
+            elif action == "reset":
+                p.reset()
+            elif action == "seek":
+                p.seek(payload["at"])
+            elif action == "timeframe":
+                p.set_timeframe(payload["timeframe"])
+            elif action == "mode":
+                p.set_mode(payload["mode"])
+            elif action == "reveal":
+                p.reveal_analysis()
+            elif action == "plan":
+                p.create_trade(direction=payload["direction"], entry=payload["entry"],
+                               stop=payload["stop"], size=payload["size"],
+                               targets=[(t["price"], t["quantity"]) for t in payload.get("targets", [])],
+                               setup=payload.get("setup"), reasoning=payload.get("reasoning", ""))
+            elif action == "order":
+                p.submit(size=payload["size"], kind=payload.get("kind", "market"),
+                         limit=payload.get("limit"), exit=payload.get("exit", False),
+                         reasoning=payload.get("reasoning", ""))
+            elif action == "cancel":
+                p.cancel(payload["order_id"])
+            elif action == "stop":
+                p.adjust_stop(payload["stop"], reasoning=payload.get("reasoning", ""))
+            elif action == "note":
+                p.note(payload["text"], observations=payload.get("observations", []))
+            elif action == "new":
+                self._practice = p.new_attempt(start=payload.get("start"))
+            elif action == "review":
+                p.set_mode("review")
+            else:
+                raise ValueError("unsupported practice action")
+            return self._practice_view()
+
     def csv(self, payload, *, commit=False):
         with self._lock:
             raw = payload["csv"]
@@ -122,8 +205,9 @@ class Workbench:
             cutoff = self.cutoff()
             report = self.analytics.report(category=category, cutoff_utc=cutoff,
                                            group_by=group_by)
+            safe = [self._trade_view(t["trade_id"]) for t in self.journal.list(category=category)]
             return {"category": category, "cutoff": cutoff,
-                    "trades": self.journal.list(category=category),
+                    "trades": safe,
                     "report": report, "persistence": "local" if self._temp is None else "disposable",
                     "safety": {"provider_enabled": False, "orders_enabled": False,
                                "actual_provider_recording_enabled": False}}
