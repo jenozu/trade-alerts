@@ -150,6 +150,23 @@ def test_synthetic_replay_uses_existing_causal_practice_engine():
         assert w._practice_view()["analysis"] is None
 
 
+def test_manual_stop_review_and_private_fill_response():
+    with Workbench() as w:
+        t=actual(w,planned_at=ts(-2),planned_entry=20000,
+                 planned_stop=19980,planned_quantity=2)
+        entered=fill(w,t,"buy",20000,2,0,0,0)
+        assert "provenance" not in json.dumps(entered)
+        w.stop({"trade_id":t,"changed_at":ts(2),"stop":19990,
+                "reason":"user changed management"})
+        w.note({"trade_id":t,"text":"Reviewed entry and exit",
+                "observations":["followed_plan"]})
+        result=w.state("actual")
+        assert result["trades"][0]["notes"][0]["text"]=="Reviewed entry and exit"
+        assert result["report"]["summary"]["execution_consistency"]["stop_adjustment_count"]==1
+        assert "raw" not in json.dumps(result["trades"])
+        assert "provenance" not in json.dumps(result["trades"])
+
+
 def test_server_rejects_wrong_host_and_origin_and_reports_safe_health():
     with Workbench() as w:
         server=ThreadingHTTPServer(("127.0.0.1",PORT),handler_for(w))
