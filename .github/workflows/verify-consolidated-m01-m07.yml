@@ -33,9 +33,11 @@ jobs:
         shell: pwsh
         run: |
           $log = Join-Path $env:RUNNER_TEMP 'start.log'
+          $nokeys = Join-Path $env:RUNNER_TEMP 'nokeys.txt'
+          Set-Content -Path $nokeys -Value ''
           foreach ($mode in 'synthetic', 'practice') {
             $port = if ($mode -eq 'practice') { 8880 } else { 8870 }
-            $p = Start-Process -FilePath cmd.exe -ArgumentList '/c', "START-UNIFIED.bat $mode" -PassThru -WindowStyle Hidden -RedirectStandardOutput $log
+            $p = Start-Process -FilePath cmd.exe -ArgumentList '/c', "START-UNIFIED.bat $mode" -PassThru -WindowStyle Hidden -RedirectStandardInput $nokeys -RedirectStandardOutput $log
             $health = $null
             foreach ($i in 1..40) {
               Start-Sleep -Milliseconds 750
