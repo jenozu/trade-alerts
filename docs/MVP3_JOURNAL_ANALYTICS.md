@@ -4,12 +4,13 @@ Local, loopback-only. No provider, broker, account or order interface.
 
 ## Windows
 
-1. `SETUP-MVP3.bat` (once)
-2. `START-MVP3.bat` opens http://127.0.0.1:8768 (analytics at `/analytics`)
-3. `TEST-MVP3.bat` ends with `PASS` or `FAIL`
+M06 and M07 are tabs of the single application: see `docs/CONSOLIDATED_APPLICATION.md`
+(`SETUP-UNIFIED.bat`, `START-UNIFIED.bat`, `TEST-UNIFIED.bat`).
 
-Data: `%USERPROFILE%\.trade-alerts\mvp3`. The unified app keeps its own journal in
-`%USERPROFILE%\.trade-alerts\unified`; use `--data-dir` to point at another one.
+The unified app keeps its journal in `%USERPROFILE%\.trade-alerts\unified` (practice data:
+`%USERPROFILE%\.trade-alerts\unified-practice`). Running the standalone pages directly
+(`python -m standalone_mvp3.app`) uses `%USERPROFILE%\.trade-alerts\mvp3` and port 8768;
+use `--data-dir` to point at another journal.
 Only one process can have a journal open. A folder inside this repository is refused.
 
 ## Ledgers

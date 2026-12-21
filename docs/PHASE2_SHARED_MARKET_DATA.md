@@ -17,14 +17,15 @@ On activation the service builds `src.live_projectx.local_manager(live=False, ..
 - Same 1m bars + provider feed health → `calculate_chart_levels` (M02/M04).
 - Gaps are approved only when they contain no regularly scheduled CME minute (daily halt/weekend); any other gap is refused (`unclassified_history_gap`).
 
-Activation requires calling `MarketDataService.activate("ACTIVATE-PROJECTX-PRACTICE-READ-ONLY")` in code, or typing that phrase at the keyboard prompt of `START-PROJECTX-PRACTICE.bat`. **No CLI flag, HTTP route or non-interactive run can activate it.** Credentials stay in `.env` (`PROJECTX_USERNAME`, `PROJECTX_API_KEY`) and need `requirements-live-projectx.txt`.
+Activation requires calling `MarketDataService.activate("ACTIVATE-PROJECTX-PRACTICE-READ-ONLY")` in code, or typing that phrase at the keyboard prompt of `START-UNIFIED.bat practice`. **No CLI flag, HTTP route or non-interactive run can activate it.** Credentials stay in `.env` (`PROJECTX_USERNAME`, `PROJECTX_API_KEY`) and need `requirements-live-projectx.txt`.
 
 ## Windows launchers
 - `SETUP-UNIFIED.bat` (once)
-- `START-PHASE2.bat` / `START-UNIFIED.bat` — synthetic data, port 8870
-- `START-PHASE2-PRACTICE-PREPARED.bat` — practice source prepared; can never activate
-- `START-PROJECTX-PRACTICE.bat` — practice source with the owner authorization prompt, port 8880, own journal folder
-- `TEST-PHASE2.bat` — Phase 2 + launcher + unified + engine/adapter tests, PASS/FAIL
+- `START-UNIFIED.bat synthetic` — synthetic data, port 8870
+- `START-UNIFIED.bat practice` — practice source with the owner authorization prompt, port 8880, own journal folder (pressing Enter at the prompt starts it prepared and not activated)
+- `TEST-UNIFIED.bat` — Phase 2/3, launcher, unified, engine/adapter, journal and browser checks, PASS/FAIL
+
+The earlier `START-PHASE2*.bat`, `START-PROJECTX-PRACTICE.bat` and `TEST-PHASE2.bat` were folded into these.
 
 All launchers run `unified.launch`:
 - The app takes exclusive ownership of its port, so two instances can never share one.
@@ -35,11 +36,11 @@ All launchers run `unified.launch`:
 - `%USERPROFILE%\.trade-alerts\logs\launcher.log` records each start and stop reason, including "console window closed". A forced kill leaves no stop line.
 
 ## Testing actual practice data (owner step, not yet done)
-1. Run `START-PROJECTX-PRACTICE.bat` while MNQ is trading.
+1. Run `START-UNIFIED.bat practice` while MNQ is trading.
 2. Read what it will do, then type the phrase it shows. Enter alone starts the app without connecting.
    It then offers the holiday closures (below). Enter skips them.
 3. The window checks M01, M02 and M04 and prints PASS/FAIL per module. The report (no prices or credentials) is `%USERPROFILE%\.trade-alerts\logs\practice-check.json`.
-4. Close the window or press Ctrl+C to disconnect. `START-PHASE2.bat` is the synthetic fallback.
+4. Close the window or press Ctrl+C to disconnect. `START-UNIFIED.bat synthetic` is the synthetic fallback.
 
 What the phrase authorizes: reading `PROJECTX_USERNAME`/`PROJECTX_API_KEY` from `.env`, logging in to ProjectX, downloading about 7 days of MNQ 1-minute history and streaming MNQ quotes and trades, until that window closes. Nothing else: the adapter's endpoint allow-list has no order or account endpoints.
 

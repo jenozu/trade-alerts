@@ -155,7 +155,7 @@ def offer_holiday_closures(market, ask, now):
         print(f"  {name.replace('_', ' ')}: no MNQ trading from {a} to {b} ET")
     print("Check these against https://www.cmegroup.com/trading-hours before approving.")
     print(f"Approval covers {HOLIDAY_CONTRACT} only. Without it, a holiday inside the last")
-    print("7 days makes M01/M02/M04 report unclassified_history_gap.")
+    print("7 days makes M01-M05 report unclassified_history_gap.")
     print(f"To approve, type exactly:  {HOLIDAY_APPROVAL_PHRASE}")
     try:
         answer = ask("Or press Enter to skip: ").strip()

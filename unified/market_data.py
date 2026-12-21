@@ -166,7 +166,7 @@ def inputs_from_view(view, sessions_config, calendar=None):
 
 
 class MarketDataService:
-    """Single owner of shared read-only market inputs for M01/M02/M04."""
+    """Single owner of shared read-only market inputs for M01-M05."""
 
     def __init__(self, source="synthetic", *, manager_factory=None, step_interval=0.25):
         if source not in SOURCES:
