@@ -7,7 +7,7 @@ from functools import lru_cache
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "0.2.2-phase2"
+VERSION = "0.2.3-phase2"
 SOURCE_DIRS = ("unified", "standalone", "standalone_mvp3", "src", "config", "examples")
 SUFFIXES = {".py", ".html", ".js", ".css", ".yaml", ".sql"}
 

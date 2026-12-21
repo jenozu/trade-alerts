@@ -32,6 +32,33 @@ from snr_panel import panel  # noqa: E402
 MODULES = ("M01", "M02", "M03", "M04", "M05", "M06", "M07")
 
 
+class ClientWriter:
+    """Response stream for one connection. A client that left (tab changed, page
+    reloaded) cannot be answered: drop the response and every later write. Raising
+    here made handlers answer the dead connection again with an error response."""
+
+    def __init__(self, stream, handler):
+        self._stream, self._handler, self.gone = stream, handler, False
+
+    def write(self, data):
+        if not self.gone:
+            try:
+                return self._stream.write(data)
+            except ConnectionError:
+                self.gone = self._handler.close_connection = True
+        return len(data)
+
+    def flush(self):
+        if not self.gone:
+            try:
+                self._stream.flush()
+            except ConnectionError:
+                self.gone = self._handler.close_connection = True
+
+    def __getattr__(self, name):
+        return getattr(self._stream, name)
+
+
 class JournalInUse(RuntimeError):
     """Another process holds this data directory's writer lock."""
 
@@ -81,6 +108,10 @@ def handler_for_unified(workbench, *, port=8870, market=None, identity=None):
     class Handler(journal):
         def log_message(self, *_):
             pass
+
+        def setup(self):
+            super().setup()
+            self.wfile = ClientWriter(self.wfile, self)
 
         def _headers(self, code, length, kind="application/json; charset=utf-8"):
             """Preserve original MVP3 response semantics; allow same-origin module frames."""
@@ -216,16 +247,20 @@ def handler_for_unified(workbench, *, port=8870, market=None, identity=None):
                     if payload is not None and not isinstance(payload, dict):
                         raise ValueError("canonical object or null required")
                     if payload is None and module in CONSUMERS:
-                        try:
-                            return self.respond(market.calculate(module))
-                        except MarketDataUnavailable as exc:
-                            return self.respond({"error": "market data unavailable",
-                                                 "reason": str(exc)}, 503)
-                    return self.respond(calculate(module, payload))
+                        result = market.calculate(module)
+                    else:
+                        result = calculate(module, payload)
+                except MarketDataUnavailable as exc:
+                    return self.respond({"error": "market data unavailable",
+                                         "reason": str(exc)}, 503)
                 except (KeyError, TypeError, ValueError) as exc:
                     return self.respond({"error": str(exc)}, 400)
-                except Exception:
+                except Exception as exc:
+                    # Type only: messages could carry provider text or prices.
+                    print(f"{module} calculation failed: {type(exc).__name__}",
+                          file=sys.stderr, flush=True)
                     return self.respond({"error": "calculation failed"}, 500)
+                return self.respond(result)
             if module in ("M06", "M07"):
                 delegate = journal if module == "M06" else analytics
                 return self.delegate(delegate, "do_POST", inner)

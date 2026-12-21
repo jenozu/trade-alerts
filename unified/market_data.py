@@ -16,8 +16,10 @@ projectx-practice    Prepared, NOT activated by default. Reuses the existing
 """
 from __future__ import annotations
 
+from contextlib import nullcontext
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
+from itertools import count
 from pathlib import Path
 import sys
 import time
@@ -101,16 +103,39 @@ def holidays_for(calendar, view):
                                        datetime.fromisoformat(view["as_of_utc"].replace("Z", "+00:00")))
 
 
-def inputs_from_view(view, sessions_config, calendar=None):
-    """Map one detached ConnectionManager.view() onto M01 and M02 inputs,
-    reusing the validated live aggregation and six-timeframe SNR seeding."""
-    from src.live_first_runtime import aggregate, seed_inputs, expected_observed_opens
-    from src.live_contracts import TIMEFRAMES
+def _closures_for(view, calendar):
     if not view or not view.get("completed"):
         raise MarketDataUnavailable("no_completed_history")
+    return scheduled_closures(view["completed"], view["instrument"], view["as_of_utc"],
+                              holidays_for(calendar, view))
+
+
+def level_inputs(view, sessions_config, calendar=None, approved=None):
+    """M02/M04 inputs: 1m bars only. The same base-gap rule as aggregation
+    applies, without building M01's higher timeframes on every level request."""
+    from src.live_contracts import validate_candle_series
+    if approved is None:
+        approved = _closures_for(view, calendar)
+    cutoff, inst, rows = view["as_of_utc"], view["instrument"], view["completed"]
+    try:
+        gaps = validate_candle_series(rows, inst, "1m", cutoff)
+    except ValueError:
+        raise MarketDataUnavailable("unclassified_history_gap") from None
+    if set(gaps) - set(approved):
+        raise MarketDataUnavailable("unclassified_history_gap")
+    return dict(candles=rows, instrument=inst,
+                session_id=f"practice-{inst.get('contract_id', 'MNQ')}", as_of_utc=cutoff,
+                sessions_config=sessions_config, feed=view["feed"], approved_closures=approved)
+
+
+def snr_inputs(view, calendar=None, approved=None):
+    """M01 inputs, reusing the validated live aggregation and SNR seeding."""
+    from src.live_first_runtime import aggregate, seed_inputs, expected_observed_opens
+    from src.live_contracts import TIMEFRAMES
+    if approved is None:
+        approved = _closures_for(view, calendar)
     cutoff, inst = view["as_of_utc"], view["instrument"]
     rows, preview = view["completed"], view.get("provisional")
-    approved = scheduled_closures(rows, inst, cutoff, holidays_for(calendar, view))
     try:
         frames, previews, gaps = aggregate(rows, preview, inst, cutoff, approved)
     except ValueError:
@@ -124,17 +149,20 @@ def inputs_from_view(view, sessions_config, calendar=None):
             quality = {"status": "seeded"}
         except (ValueError, KeyError, TypeError):
             inputs, allowed, quality = frames, gaps, {"status": "seed_rejected_observed_only"}
-    contract = inst.get("contract_id", "MNQ")
     m01 = dict(candles_by_timeframe=inputs, instrument=inst, as_of_utc=cutoff,
                provisional_by_timeframe={tf: v for tf, v in previews.items()
                                          if v is not None and not expected},
                known_closed_gaps_by_timeframe={tf: list(v) for tf, v in allowed.items()
                                                if tf in TIMEFRAMES},
                expected_completed_open_by_timeframe=expected)
-    m02 = dict(candles=rows, instrument=inst, session_id=f"practice-{contract}",
-               as_of_utc=cutoff, sessions_config=sessions_config, feed=view["feed"],
-               approved_closures=approved)
-    return m01, m02, quality
+    return m01, quality
+
+
+def inputs_from_view(view, sessions_config, calendar=None):
+    """Map one detached ConnectionManager.view() onto M01 and M02 inputs."""
+    approved = _closures_for(view, calendar)
+    m01, quality = snr_inputs(view, calendar, approved)
+    return m01, level_inputs(view, sessions_config, calendar, approved), quality
 
 
 class MarketDataService:
@@ -155,6 +183,9 @@ class MarketDataService:
         self._sessions = yaml.safe_load((ROOT / "config" / "sessions.yaml").read_text())
         self._synthetic = None
         self._calendar = None
+        self._ticket = count(1)
+        self._flight = {module: Lock() for module in CONSUMERS}
+        self._latest = {}
 
     # ---- lifecycle -------------------------------------------------------
     def approve_holidays(self, phrase, *, approved_on=None):
@@ -193,9 +224,12 @@ class MarketDataService:
         return self.status()
 
     def _run(self):
+        # A manager with its own lock guards only its store, so never hold ours
+        # across step(): it waits on the websocket and on rate-limited REST calls.
+        guard = nullcontext() if getattr(self._manager, "lock", None) else self._lock
         while not self._stop.is_set():
             connected = False
-            with self._lock:
+            with guard:
                 try:
                     # step() handles one hub event, so drain in short batches; a fixed
                     # sleep per event falls behind a busy market and goes stale.
@@ -225,16 +259,17 @@ class MarketDataService:
     def _view(self):
         """Current view, with regularly scheduled halts/weekends classified first so
         they do not degrade feed health. Any other gap still does."""
-        view = self._manager.view()
-        store = getattr(self._manager, "store", None)
-        if view and store is not None:
-            closures = set(scheduled_closures(view["completed"], view["instrument"],
-                                              view["as_of_utc"],
-                                              holidays_for(self._calendar, view)))
-            if closures - set(store.known_closed_gaps):
-                store.known_closed_gaps.update(closures)
-                view = self._manager.view()
-        return view
+        with getattr(self._manager, "lock", None) or nullcontext():
+            view = self._manager.view()
+            store = getattr(self._manager, "store", None)
+            if view and store is not None:
+                closures = set(scheduled_closures(view["completed"], view["instrument"],
+                                                  view["as_of_utc"],
+                                                  holidays_for(self._calendar, view)))
+                if closures - set(store.known_closed_gaps):
+                    store.known_closed_gaps.update(closures)
+                    view = self._manager.view()
+            return view
 
     # ---- read API ----------------------------------------------------------
     def status(self):
@@ -267,10 +302,30 @@ class MarketDataService:
         with self._lock:
             view = self._view()
             calendar = self._calendar
-        m01, m02, quality = inputs_from_view(view, self._sessions, calendar)
-        return (m01 if module == "M01" else m02), quality
+        if module == "M01":
+            return snr_inputs(view, calendar)
+        return level_inputs(view, self._sessions, calendar), {"status": "observed_only"}
 
     def calculate(self, module):
+        """One calculation per module at a time. Requests that arrive during one
+        share the next, so no request gets data older than itself."""
+        if module not in CONSUMERS:
+            raise ValueError("module is not a market-data consumer")
+        arrived = next(self._ticket)
+        with self._flight[module]:
+            started, result, error = self._latest.get(module, (0, None, None))
+            if started < arrived:
+                started, result, error = next(self._ticket), None, None
+                try:
+                    result = self._compute(module)
+                except Exception as exc:
+                    error = exc
+                self._latest[module] = (started, result, error)
+        if error is not None:
+            raise error.with_traceback(None)
+        return deepcopy(result)
+
+    def _compute(self, module):
         from standalone.tools import calculate
         payload, quality = self.inputs(module)
         result = calculate(module, payload)
