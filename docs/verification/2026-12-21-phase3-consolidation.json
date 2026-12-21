@@ -14,6 +14,13 @@
     "failed": 0
   },
   "combined_tree_browser_check": "unified.browser_check: M01-M07 passed (synthetic)",
+  "recheck_after_mvp3_advanced": {
+    "mvp3_head": "10285736b59bf778a5166b8510feb4878f347b61",
+    "phase3_head": "30b4031e7e741a2e5b3d1a837ae9ac31e2c4937c",
+    "conflicts": 0,
+    "unified_walkthrough": "passed",
+    "browser_check": "M01-M07 passed (synthetic)"
+  },
   "platform": "Windows 11, offline, fake provider",
   "not_covered": ["full repository suite on the combined tree", "real ProjectX data", "existing journal database migration"]
 }

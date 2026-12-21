@@ -23,11 +23,13 @@ Nothing merged to main. No integration performed; that awaits coordinator author
 
 ## The other stream: MVP3 (PR #70)
 
-`mvp3/journal-analytics-completion-20261221` at `d1a3807`, from `12f24d8`.
+`mvp3/journal-analytics-completion-20261221` at `1028573`, from `12f24d8`.
 
 - Trial merge with this branch: no conflicts; no file changed on both sides since
   the common base. 136 focused tests and the seven-tab browser check passed on the
-  merged tree (`../verification/2026-12-21-phase3-consolidation.json`).
+  merged tree at `d1a3807` (`../verification/2026-12-21-phase3-consolidation.json`).
+  It then advanced to `1028573` (test and walkthrough changes only): still no
+  conflicts, and the unified M06/M07 walkthrough and seven-tab browser check passed.
 - MVP3 does not contain `8c15d44` (Phase 2 presentation corrections). This branch
   does, so consolidating both keeps them.
 - MVP3 migrates an existing journal database on first open, after backing it up to
