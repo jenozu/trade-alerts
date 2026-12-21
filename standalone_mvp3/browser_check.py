@@ -152,7 +152,7 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as p:
                 page.locator("#csv").fill("side,timestamp,price,quantity,contract,commission,fees\nbuy,2026-12-10T14:30:00Z,20000,1,MNQZ26,1,0\nsell,2026-12-10T14:31:00Z,20010,1,MNQZ26,1,0")
                 page.locator("#import").click()
                 page.get_by_text("Imported 2 fills").wait_for()
-                assert "18.00" in page.locator("#analytics-stats").inner_text()
+                page.locator("#analytics-stats").get_by_text("18.00").first.wait_for()
             assert not errors, errors
             print(mode,"browser launch and interaction passed",flush=True)
             page.close()
