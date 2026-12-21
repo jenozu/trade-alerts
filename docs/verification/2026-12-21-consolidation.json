@@ -1,0 +1,28 @@
+{
+  "branch": "integration/m01-m07-consolidated-20261221",
+  "pull_request": "https://github.com/jenozu/trade-alerts/pull/72 (draft, base main, not merged)",
+  "code_commit_verified": "3d269cfb7beabc9ddb10347b03d380095e5f6f4e",
+  "contains": {
+    "PR68": "77a6355",
+    "PR69": "8c15d44",
+    "PR71": "2e4da53",
+    "PR70": "d1a3807 and 1028573 (code)"
+  },
+  "merge": {
+    "conflicts": 0,
+    "files_changed_on_both_sides": 0
+  },
+  "github_actions": {
+    "run": 50898712449,
+    "workflow": "Consolidated application M01-M07",
+    "result": "success",
+    "windows_clean_runner": "SETUP-UNIFIED.bat, TEST-UNIFIED.bat and START-UNIFIED.bat (synthetic, practice not activated) all passed",
+    "ubuntu_full_suite": "passed",
+    "ubuntu_browser_checks": "seven tabs, standalone M06/M07, unified walkthrough"
+  },
+  "local_windows_primary_worktree": "TEST-UNIFIED.bat PASS: 57 unittest, 266 pytest, seven-tab browser check, standalone checks, unified walkthrough",
+  "not_verified": [
+    "integrated build against ProjectX practice data (owner-only)",
+    "owner review of the combined build"
+  ]
+}
