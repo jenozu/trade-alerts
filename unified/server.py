@@ -10,6 +10,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from standalone.tools import calculate
 from unified.scoping import scoped_html
+from unified.market_data import MarketDataService, MarketDataUnavailable, SOURCES, CONSUMERS
 from standalone_mvp3.mvp3 import Workbench
 from standalone_mvp3.server import handler_for
 
@@ -42,10 +43,11 @@ def m05_snapshot(query):
     )
 
 
-def handler_for_unified(workbench, *, port=8870):
+def handler_for_unified(workbench, *, port=8870, market=None):
     """Mount M06/M07 on the same Workbench, adapting their existing handlers."""
     journal = handler_for(workbench, mode="journal", port=port)
     analytics = handler_for(workbench, mode="analytics", port=port)
+    market = market or MarketDataService("synthetic")
 
     class Handler(journal):
         def log_message(self, *_):
@@ -114,10 +116,14 @@ def handler_for_unified(workbench, *, port=8870):
                     200, "text/html; charset=utf-8",
                     (ROOT / "unified" / "index.html").read_bytes())
             if path == "/api/health":
+                status = market.status()
                 return self.respond({"service": "trade-alerts-unified",
-                                     "modules": MODULES, "mode": "synthetic",
-                                     "provider_enabled": False,
+                                     "modules": MODULES, "mode": status["source"],
+                                     "provider_enabled": status["provider_enabled"],
+                                     "provider_activated": status["provider_activated"],
                                      "orders_enabled": False})
+            if path == "/api/market-data/status":
+                return self.respond(market.status())
             parts = path.strip("/").split("/")
             if len(parts) >= 2 and parts[0] == "modules" and parts[1] in MODULES:
                 module = parts[1]
@@ -162,6 +168,12 @@ def handler_for_unified(workbench, *, port=8870):
                     payload = json.loads(self.rfile.read(size))
                     if payload is not None and not isinstance(payload, dict):
                         raise ValueError("canonical object or null required")
+                    if payload is None and module in CONSUMERS:
+                        try:
+                            return self.respond(market.calculate(module))
+                        except MarketDataUnavailable as exc:
+                            return self.respond({"error": "market data unavailable",
+                                                 "reason": str(exc)}, 503)
                     return self.respond(calculate(module, payload))
                 except (KeyError, TypeError, ValueError) as exc:
                     return self.respond({"error": str(exc)}, 400)
@@ -181,6 +193,8 @@ def main(argv=None):
     parser.add_argument("--data-dir", type=Path,
                         default=Path.home() / ".trade-alerts" / "unified")
     parser.add_argument("--demo", action="store_true")
+    parser.add_argument("--source", choices=SOURCES, default="synthetic",
+                        help="shared read-only market data source (default synthetic)")
     args = parser.parse_args(argv)
     if not 1024 <= args.port <= 65535:
         parser.error("port must be 1024–65535")
@@ -188,10 +202,18 @@ def main(argv=None):
         if args.demo and not workbench.replay_sessions():
             from examples.live_first_market_replay import populate
             populate(workbench.storage)
-        with ThreadingHTTPServer(("127.0.0.1", args.port),
-                                 handler_for_unified(workbench, port=args.port)) as server:
-            print(f"Unified synthetic app: http://127.0.0.1:{args.port}", flush=True)
-            server.serve_forever()
+        market = MarketDataService(args.source)
+        try:
+            with ThreadingHTTPServer(("127.0.0.1", args.port), handler_for_unified(
+                    workbench, port=args.port, market=market)) as server:
+                print(f"Unified app ({args.source}, read-only, orders disabled): "
+                      f"http://127.0.0.1:{args.port}", flush=True)
+                if args.source != "synthetic":
+                    print("ProjectX practice feed PREPARED, NOT ACTIVATED. "
+                          "See docs/PHASE2_SHARED_MARKET_DATA.md.", flush=True)
+                server.serve_forever()
+        finally:
+            market.close()
 
 
 if __name__ == "__main__":

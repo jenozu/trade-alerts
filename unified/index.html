@@ -6,7 +6,7 @@
 </style></head><body><header><div><h1>Trade Alerts · Modular Workspace</h1><p>Seven independent capabilities · One synthetic-only application</p></div><div class="status" id="health" role="status">Checking local server…</div></header>
 <div class="shell"><nav id="tabs" role="tablist" aria-label="Trading modules"></nav>
 <main id="workspace"><iframe id="view" title="Selected module" referrerpolicy="no-referrer"></iframe></main>
-<p class="short">All calculations use synthetic or explicit manual inputs. No live provider, broker connectivity, or order placement. M06 and M07 share one local journal ledger; M01–M05 retain their independent synthetic inputs.</p></div>
+<p class="short">All calculations use synthetic or explicit manual inputs. No live provider, broker connectivity, or order placement. M06 and M07 share one local journal ledger. M01, M02 and M04 read one shared read-only market-data service (synthetic by default); M03 and M05 keep their own synthetic inputs.</p></div>
 <footer>Private loopback workspace · Local persistence in ~/.trade-alerts/unified · Existing standalone launchers remain available</footer>
 <script>
 const modules=[
@@ -27,5 +27,5 @@ for(const [id,label] of modules){let b=document.createElement("button");b.type="
 tabs.addEventListener("keydown",event=>{if(event.key!=="ArrowRight"&&event.key!=="ArrowLeft")return;event.preventDefault();const n=modules.findIndex(x=>x[0]===current);const next=modules[(n+(event.key==="ArrowRight"?1:6))%7][0];select(next);tabs.querySelector('[data-module="'+next+'"]').focus()});
 addEventListener("hashchange",()=>select(location.hash.slice(1)||"M01",false));
 select(modules.some(m=>m[0]===location.hash.slice(1))?location.hash.slice(1):"M01");
-fetch("/api/health").then(r=>r.json()).then(x=>{$("health").textContent=x.service+" · "+x.mode+" · orders disabled"}).catch(()=>{$("health").textContent="Service unavailable"});
+fetch("/api/health").then(r=>r.json()).then(x=>{$("health").textContent=x.service+" · data: "+x.mode+(x.provider_enabled?(x.provider_activated?" (active, read-only)":" (prepared, not active)"):"")+" · orders disabled"}).catch(()=>{$("health").textContent="Service unavailable"});
 </script></body></html>

@@ -1,0 +1,218 @@
+"""Phase 2 shared, read-only market-data service for the unified app.
+
+One service instance owns the market inputs consumed by M01 (six-timeframe
+signed SNR) and M02/M04 (session levels / drawings). Consumers receive detached
+deep copies; nothing here can place, modify or cancel orders.
+
+Sources
+-------
+synthetic            Default. Exactly the fixture inputs the accepted standalone
+                     M01/M02 tools use, so synthetic results are unchanged.
+projectx-practice    Prepared, NOT activated by default. Reuses the existing
+                     read-only ProjectX adapter (src.live_projectx) with
+                     live=False (practice). The provider is only contacted after
+                     activate() is called with the exact ACTIVATION_PHRASE; the
+                     shipped launchers never do that.
+"""
+from __future__ import annotations
+
+from copy import deepcopy
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+import sys
+from threading import Event, Lock, Thread
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+# The live runtime imports legacy top-level modules (data_clock, structure,
+# sessions) from src/, as pytest.ini's pythonpath does. Mirror that here so the
+# launcher (python -m unified.server) behaves like the tested environment.
+if str(ROOT / "src") not in sys.path:
+    sys.path.append(str(ROOT / "src"))
+SOURCES = ("synthetic", "projectx-practice")
+CONSUMERS = ("M01", "M02", "M04")
+ACTIVATION_PHRASE = "ACTIVATE-PROJECTX-PRACTICE-READ-ONLY"
+MINUTE = timedelta(minutes=1)
+
+
+class MarketDataUnavailable(RuntimeError):
+    """Sanitized, fixed-code unavailability (never provider text or secrets)."""
+
+
+def _synthetic_m01():
+    from tests.test_signed_snr import bars, halts, instrument, TIMEFRAMES
+    rows = {tf: bars(tf, step=1) for tf in TIMEFRAMES}
+    return dict(candles_by_timeframe=rows, instrument=instrument(),
+                as_of_utc=rows["4h"][-1]["close_utc"],
+                known_closed_gaps_by_timeframe={"4h": halts(rows["4h"])})
+
+
+def _synthetic_m02():
+    from tests.test_independent_chart_levels import minutes, fresh, et, INST, CONFIG
+    cutoff = "2026-12-14T09:30"
+    rows = (minutes("2026-12-11T09:30", "2026-12-11T16:00")
+            + minutes("2026-12-13T18:00", cutoff))
+    return dict(candles=rows, instrument=INST, session_id="standalone-demo",
+                as_of_utc=et(cutoff).isoformat(), sessions_config=CONFIG,
+                feed=fresh(cutoff, rows))
+
+
+def scheduled_closures(rows, instrument, cutoff):
+    """Classify only gaps that contain no regularly scheduled CME minute
+    (daily halt, weekend). Anything else stays unclassified and is rejected."""
+    from src.live_contracts import validate_candle_series, is_scheduled_trading_minute, utc
+    approved = []
+    for a, b in validate_candle_series(rows, instrument, "1m", cutoff):
+        t, end = utc(a, "gap"), utc(b, "gap")
+        scheduled = False
+        while t < end:
+            if is_scheduled_trading_minute(t):
+                scheduled = True
+                break
+            t += MINUTE
+        if not scheduled:
+            approved.append((a, b))
+    return tuple(approved)
+
+
+def inputs_from_view(view, sessions_config):
+    """Map one detached ConnectionManager.view() onto M01 and M02 inputs,
+    reusing the validated live aggregation and six-timeframe SNR seeding."""
+    from src.live_first_runtime import aggregate, seed_inputs, expected_observed_opens
+    from src.live_contracts import TIMEFRAMES
+    if not view or not view.get("completed"):
+        raise MarketDataUnavailable("no_completed_history")
+    cutoff, inst = view["as_of_utc"], view["instrument"]
+    rows, preview = view["completed"], view.get("provisional")
+    approved = scheduled_closures(rows, inst, cutoff)
+    try:
+        frames, previews, gaps = aggregate(rows, preview, inst, cutoff, approved)
+    except ValueError:
+        raise MarketDataUnavailable("unclassified_history_gap") from None
+    seed, quality = view.get("snr_seed"), {"status": "observed_only"}
+    inputs, allowed, expected = frames, gaps, {}
+    if seed is not None:
+        try:
+            inputs, allowed = seed_inputs(frames, gaps, seed, inst, cutoff)
+            expected = expected_observed_opens(seed, cutoff)
+            quality = {"status": "seeded"}
+        except (ValueError, KeyError, TypeError):
+            inputs, allowed, quality = frames, gaps, {"status": "seed_rejected_observed_only"}
+    contract = inst.get("contract_id", "MNQ")
+    m01 = dict(candles_by_timeframe=inputs, instrument=inst, as_of_utc=cutoff,
+               provisional_by_timeframe={tf: v for tf, v in previews.items()
+                                         if v is not None and not expected},
+               known_closed_gaps_by_timeframe={tf: list(v) for tf, v in allowed.items()
+                                               if tf in TIMEFRAMES},
+               expected_completed_open_by_timeframe=expected)
+    m02 = dict(candles=rows, instrument=inst, session_id=f"practice-{contract}",
+               as_of_utc=cutoff, sessions_config=sessions_config, feed=view["feed"],
+               approved_closures=approved)
+    return m01, m02, quality
+
+
+class MarketDataService:
+    """Single owner of shared read-only market inputs for M01/M02/M04."""
+
+    def __init__(self, source="synthetic", *, manager_factory=None, step_interval=0.25):
+        if source not in SOURCES:
+            raise ValueError(f"source must be one of {SOURCES}")
+        self.source = source
+        self._lock = Lock()
+        self._factory = manager_factory
+        self._interval = step_interval
+        self._manager = None
+        self._thread = None
+        self._stop = Event()
+        self._activated = False
+        self._reason = None if source == "synthetic" else "prepared_not_activated"
+        self._sessions = yaml.safe_load((ROOT / "config" / "sessions.yaml").read_text())
+        self._synthetic = None
+
+    # ---- lifecycle -------------------------------------------------------
+    def activate(self, phrase):
+        """Start the practice read-only feed. Requires the exact phrase."""
+        if self.source != "projectx-practice":
+            raise MarketDataUnavailable("activation_not_applicable")
+        if phrase != ACTIVATION_PHRASE:
+            raise MarketDataUnavailable("activation_phrase_required")
+        with self._lock:
+            if self._activated:
+                return self.status()
+            factory = self._factory or _practice_manager
+            try:
+                self._manager = factory()
+            except Exception:
+                self._reason = "credentials_or_adapter_unavailable"
+                raise MarketDataUnavailable(self._reason) from None
+            self._activated, self._reason = True, "starting"
+            self._thread = Thread(target=self._run, name="projectx-practice-feed", daemon=True)
+            self._thread.start()
+        return self.status()
+
+    def _run(self):
+        while not self._stop.is_set():
+            with self._lock:
+                try:
+                    self._manager.step()
+                except Exception:
+                    self._reason = "connection_or_data_error"
+            self._stop.wait(self._interval)
+
+    def close(self):
+        self._stop.set()
+        if self._thread:
+            self._thread.join(timeout=5)
+        if self._manager is not None:
+            try:
+                self._manager.close()
+            except Exception:
+                pass
+
+    # ---- read API ----------------------------------------------------------
+    def status(self):
+        diag = None
+        if self._manager is not None:
+            try:
+                diag = self._manager.diagnostics()
+            except Exception:
+                diag = None
+        return dict(source=self.source, read_only=True, orders_enabled=False,
+                    provider_enabled=self.source != "synthetic",
+                    provider_activated=self._activated,
+                    consumers=list(CONSUMERS), reason=self._reason,
+                    connection=(diag or {}).get("connection"),
+                    completed_count=(diag or {}).get("completed_count"))
+
+    def inputs(self, module):
+        """Detached input payload for a consumer module."""
+        if module not in CONSUMERS:
+            raise ValueError("module is not a market-data consumer")
+        if self.source == "synthetic":
+            with self._lock:
+                if self._synthetic is None:
+                    self._synthetic = dict(M01=_synthetic_m01(), M02=_synthetic_m02())
+                data = self._synthetic["M01" if module == "M01" else "M02"]
+                return deepcopy(data), {"status": "synthetic"}
+        if not self._activated:
+            raise MarketDataUnavailable("prepared_not_activated")
+        with self._lock:
+            view = self._manager.view()
+        m01, m02, quality = inputs_from_view(view, self._sessions)
+        return (m01 if module == "M01" else m02), quality
+
+    def calculate(self, module):
+        from standalone.tools import calculate
+        payload, quality = self.inputs(module)
+        result = calculate(module, payload)
+        result = dict(result) if isinstance(result, dict) else {"result": result}
+        result["market_data"] = dict(source=self.source, quality=quality,
+                                     as_of_utc=payload["as_of_utc"])
+        return result
+
+
+def _practice_manager():
+    """Existing read-only adapter, practice (live=False). Credentials from .env."""
+    from src.live_projectx import local_manager
+    return local_manager(live=False, warmup_days=3, minimum_bars=600)
