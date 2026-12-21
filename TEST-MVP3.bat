@@ -14,6 +14,8 @@ echo.
 echo === 2 of 2: browser walkthrough (needs ports 8766 and 8767 free) ===
 ".venv\Scripts\python.exe" -m standalone_mvp3.browser_check
 if errorlevel 1 goto fail
+".venv\Scripts\python.exe" -m standalone_mvp3.unified_walkthrough
+if errorlevel 1 goto fail
 echo.
 echo PASS: MVP3 journal, replay and analytics checks
 if not defined MVP3_NO_PAUSE pause

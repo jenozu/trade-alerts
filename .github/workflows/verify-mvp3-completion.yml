@@ -33,3 +33,5 @@ jobs:
         run: python -m standalone_mvp3.browser_check
       - name: Unified application mounts the same pages
         run: python -m unified.browser_check
+      - name: M06/M07 walkthrough inside the unified application
+        run: python -m standalone_mvp3.unified_walkthrough
