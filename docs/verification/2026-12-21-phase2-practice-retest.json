@@ -1,0 +1,54 @@
+{
+  "note": "Copy of the local practice-check.json; it holds no prices, credentials or account identifiers.",
+  "tested_commit": "3294d6cb34dbcb8989e1d0ebbec88dafee3c565b",
+  "code_commit": "7b04d3e64ff43d9c138c425bd17614bbfde49e50",
+  "code_vs_tested": "documentation-only difference; same code fingerprint b7d5ecdb3a12, unmodified tree",
+  "activation": "owner typed the phrase at 2026-12-21T13:35:51-05:00 (launcher log)",
+  "practice_check": {
+    "checked_at_utc": "2026-12-21T18:36:02+00:00",
+    "build": {
+      "version": "0.2.3-phase2",
+      "commit": "3294d6cb",
+      "modified": false,
+      "fingerprint": "b7d5ecdb3a12"
+    },
+    "passed": true,
+    "checks": {
+      "feed": {
+        "passed": true,
+        "detail": "connected, streaming, 6900 completed minutes"
+      },
+      "safety": {
+        "passed": true,
+        "detail": "read-only, orders disabled"
+      },
+      "M01": {
+        "passed": true,
+        "detail": "HTTP 200, source=projectx-practice, SNR on all 6 timeframes, 2.4s"
+      },
+      "M02": {
+        "passed": true,
+        "detail": "HTTP 200, source=projectx-practice, fresh=True, previous_day=final, london=final, overnight=final, premarket=final, 1.2s"
+      },
+      "M04": {
+        "passed": true,
+        "detail": "HTTP 200, source=projectx-practice, fresh=True, 8 drawings, 1.1s"
+      }
+    }
+  },
+  "github_actions": {
+    "run": 50861560832,
+    "head": "7b04d3e",
+    "result": "success",
+    "jobs": {
+      "pytest_full_regression": "success",
+      "b02-focused": "success",
+      "windows-provenance": "success"
+    }
+  },
+  "not_verified": [
+    "level and SNR values against an external chart",
+    "no traceback after switching tabs on real data (not reported)",
+    "holiday approval on real data"
+  ]
+}
