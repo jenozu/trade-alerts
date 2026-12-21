@@ -1,6 +1,7 @@
 """Offline rehearsal of the ProjectX practice path: the REAL ConnectionManager and
 MarketDataService with a fake REST client, hub and clock. No network or credentials."""
 import os
+import sys
 import time
 import unittest
 from unittest import mock
@@ -210,7 +211,8 @@ class HolidayClosureTests(unittest.TestCase):
             made = []
             service = MarketDataService("projectx-practice", manager_factory=lambda: made.append(1) or 1 / 0)
             answers = iter((ACTIVATION_PHRASE, second))
-            with mock.patch("builtins.print"), mock.patch.object(launch, "log"):
+            with mock.patch("builtins.print"), mock.patch.object(launch, "log"), \
+                    mock.patch.dict(sys.modules, {"websocket": mock.Mock()}):  # not in CI
                 launch.request_activation(service, ask=lambda _: next(answers), interactive=True,
                                           now=et_10(12, 22))
             self.assertEqual(service.status()["holiday_closures_approved"], expected)
