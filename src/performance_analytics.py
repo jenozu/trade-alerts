@@ -23,7 +23,9 @@ IDENTITY = ("contract_id", "contract_name", "rollover_id", "tick_size",
 DIMENSIONS = ("trading_date", "time_of_day", "day_of_week", "direction",
               "family", "setup", "contract_quantity", "planned_risk",
               "holding_seconds", "confirmation_status", "snr_direction",
-              "snr_alignment", "htf_context", "observation", "adherence") + tuple(
+              "snr_alignment", "htf_context", "observation", "adherence",
+              "account", "symbol", "session", "clock_session", "rule_adherence",
+              "strategy_provider") + tuple(
                   "snr_direction_"+tf for tf in ("1m","5m","15m","30m","1h","4h"))
 
 
@@ -34,6 +36,75 @@ def dt(value):
 def trading_date(value):
     local = dt(value).astimezone(ET)
     return (local.date() + timedelta(days=local.hour >= 18)).isoformat()
+
+
+def clock_session(value):
+    """Fixed ET clock bucket of the entry time. A label, not exchange calendar data."""
+    local = dt(value).astimezone(ET)
+    minute = local.hour * 60 + local.minute
+    for end, name in ((180, "asia"), (480, "london"), (570, "premarket"), (630, "rth_open"),
+                      (840, "rth_midday"), (960, "rth_afternoon"), (1080, "post_close")):
+        if minute < end:
+            return name
+    return "asia"
+
+
+def reward_risk(trade):
+    """Planned reward:risk from the recorded plan, beside realized R when provable."""
+    p, m = trade["plan"], trade["metrics"]
+    first = trade["fills"][0]["executed_at"] if trade["fills"] else None
+    timing = ("undated" if p["planned_at"] is None else
+              "before_entry" if first is None or p["planned_at"] <= first else "after_entry")
+    ratios = []
+    if p["entry"] is not None and p["stop"] is not None:
+        sign = 1 if trade["direction"] == "long" else -1
+        risk = sign * (dec(p["entry"]) - dec(p["stop"]))
+        if risk > 0:
+            ratios = [r for r in (sign * (dec(t) - dec(p["entry"])) / risk for t in p["targets"]) if r > 0]
+    return dict(plan_timing=timing,
+                planned_first_target=out(min(ratios)) if ratios else None,
+                planned_final_target=out(max(ratios)) if ratios else None,
+                realized_gross_r=m["realized_gross_r"], realized_net_r=m["realized_net_r"])
+
+
+def reward_risk_summary(rows):
+    closed = [r for r in rows if r["metrics"]["status"] == "closed"]
+    both = [r for r in closed if r["reward_risk"]["planned_first_target"] is not None
+            and r["reward_risk"]["realized_gross_r"] is not None]
+    return dict(comparable_count=len(both), closed_count=len(closed),
+                planned_first_target=metric((r["reward_risk"]["planned_first_target"] for r in both), "mean"),
+                planned_final_target=metric((r["reward_risk"]["planned_final_target"] for r in both), "mean"),
+                realized_gross_r=metric((r["reward_risk"]["realized_gross_r"] for r in both), "mean"))
+
+
+def rules_summary(rows):
+    """Counts of the user's own rule answers. Unanswered is never counted as followed."""
+    names = sorted({x["rule"] for r in rows for x in r["rules"]})
+    by_rule = {}
+    for name in names:
+        answered = {state: [r for r in rows if any(x["rule"] == name and x["followed"] is state
+                                                   for x in r["rules"])] for state in (True, False, None)}
+        known = len(answered[True]) + len(answered[False])
+        by_rule[name] = dict(followed=len(answered[True]), broken=len(answered[False]),
+            unsure=len(answered[None]),
+            follow_rate=out(Decimal(len(answered[True])) / known) if known else None,
+            net_when_followed=outcomes(answered[True], "net_realized_usd"),
+            net_when_broken=outcomes(answered[False], "net_realized_usd"))
+    executed = [r for r in rows if r["metrics"]["entry_at"] is not None]
+    return dict(reviewed_count=sum(bool(r["rules"]) for r in executed), sample_size=len(executed),
+                by_rule=by_rule,
+                net_all_followed=outcomes([r for r in executed
+                    if r["dimensions"]["rule_adherence"] == "all_followed"], "net_realized_usd"),
+                net_any_broken=outcomes([r for r in executed
+                    if r["dimensions"]["rule_adherence"] == "rule_broken"], "net_realized_usd"))
+
+
+def rule_adherence(rules):
+    if any(r["followed"] is False for r in rules):
+        return "rule_broken"
+    if rules and all(r["followed"] is True for r in rules):
+        return "all_followed"
+    return None
 
 
 def dec(value):
@@ -319,7 +390,8 @@ def summarize(rows, events=None, fills=None):
                           for k in ("position_size","opening_risk","confirmation","entry_zone",
                                     "invalidation","early_exit","stop_adjustments")},
         observations=behavior(rows),
-        execution_consistency=execution_summary(executed), small_sample=len(closed)<MIN_SAMPLE)
+        execution_consistency=execution_summary(executed), small_sample=len(closed)<MIN_SAMPLE,
+        rules=rules_summary(rows), reward_risk=reward_risk_summary(rows))
 
 
 
@@ -399,8 +471,17 @@ class PerformanceAnalytics:
                     counts = Counter(tag for n in trade["notes"] if n["origin"]=="user_supplied"
                                      for tag in set(n["observations"]))
                     notes = [n for n in trade["notes"] if n["origin"]=="user_supplied"]
-                    setup = next((n["setup"] for n in reversed(notes) if n["setup"] is not None),
-                                 trade["setup"])
+                    # Latest explicit setup wins, whether it came from a note or an edit.
+                    setup = None
+                    for rec in records:
+                        data = rec["data"]
+                        if rec["kind"] == "create":
+                            setup = data["setup"]
+                        elif rec["kind"] == "note" and data.get("setup") is not None:
+                            setup = data["setup"]
+                        elif rec["kind"] == "amend" and "setup" in data["changes"]:
+                            setup = data["changes"]["setup"]
+                    rules = trade["review"]["rules"] if trade["review"] else []
                     start = m["entry_at"]
                     day = trading_date(start) if start else None
                     snr = {tf: (s["snr"]["direction"] if s["snr"]["completed"] is True
@@ -416,7 +497,12 @@ class PerformanceAnalytics:
                                 confirmation_status=quality["confirmation_status"],
                                 snr_direction=snr.get("1m"), snr_alignment=snapshot["alignment"] if snapshot else None,
                                 htf_context=snapshot["htf_context"] if snapshot else None,
-                                observation=sorted(counts), adherence=quality["adherence"])
+                                observation=sorted(counts), adherence=quality["adherence"],
+                                account=trade["account"], symbol=trade["instrument"]["symbol"],
+                                session=trade["context"].get("session"),
+                                clock_session=clock_session(start) if start else None,
+                                rule_adherence=rule_adherence(rules),
+                                strategy_provider=(trade["strategy_context"] or {}).get("provider"))
                     dims.update({"snr_direction_"+tf:snr.get(tf)
                                  for tf in ("1m","5m","15m","30m","1h","4h")})
                     candles = []
@@ -437,6 +523,7 @@ class PerformanceAnalytics:
                                            for rec in records if rec["kind"]=="note"],
                         observation_record_ids=[rec["record_id"] for rec in records if rec["kind"]=="note"],
                         realized_events=realized_events(trade),
+                        rules=rules, reward_risk=reward_risk(trade),
                         execution_costs=[dict(at=f["executed_at"],commission=f["commission"],fees=f["fees"])
                                          for f in trade["fills"]]))
         return result

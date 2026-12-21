@@ -10,11 +10,21 @@ from decimal import Decimal, InvalidOperation, localcontext
 from pathlib import PurePath, PureWindowsPath
 from uuid import uuid4
 import re
+import sqlite3
 
 from .live_contracts import canonical_bytes, digest, validate_instrument
 from .session_storage import SessionStorage, decode, now, stamp
 
-CATEGORIES = ("actual", "hypothetical", "replay")
+CATEGORIES = ("actual", "practice", "replay", "hypothetical")
+# Index points are identical for both contracts; dollar value per point is not.
+CONTRACT_SPECS = {
+    "MNQ": {"tick_size": 0.25, "tick_value": 0.5, "point_multiplier": 2},
+    "NQ": {"tick_size": 0.25, "tick_value": 5, "point_multiplier": 20},
+}
+ACCOUNT_LIMIT = 40
+CONTEXT_FIELDS = ("session", "market_context", "execution_notes")
+STRATEGY_FIELDS = ("provider", "version", "reference_id", "captured_at", "summary")
+TEXT_LIMIT = 4000
 OBSERVATIONS = (
     "entered_too_early", "entered_without_confirmation", "entered_late",
     "oversized_position", "moved_stop_without_justification", "exited_prematurely",
@@ -43,7 +53,7 @@ def decimal(value, *, tick=False, positive=False):
         n = Decimal(str(value))
         require(n.is_finite() and n >= 0 and (not positive or n > 0),
                 "finite nonnegative value required")
-        require(not tick or n % Decimal(".25") == 0, "MNQ price off tick grid")
+        require(not tick or n % Decimal(".25") == 0, "price off 0.25 tick grid")
     except (InvalidOperation, ValueError, TypeError) as exc:
         raise JournalError("invalid numeric value") from exc
     require(len(n.as_tuple().digits) <= 24 and -12 <= n.adjusted() <= 12,
@@ -69,14 +79,81 @@ def time_utc(value):
 
 
 def instrument_metadata(value, category):
-    i = validate_instrument(value)
-    require(re.fullmatch(r"MNQ[HMUZ]\d{1,4}", i["contract_name"]) is not None,
-            "exact dated MNQ contract name required")
+    """MNQ uses the shared live contract; NQ is journal-only with the same rules."""
+    if isinstance(value, dict) and value.get("symbol") == "NQ":
+        spec = CONTRACT_SPECS["NQ"]
+        require(str(value.get("contract_name", "")).startswith("NQ"), "NQ contract name required")
+        for key, expected in spec.items():
+            require(decimal(value.get(key)) == decimal(expected), "NQ metadata mismatch")
+        synthetic = value.get("data_source") == "synthetic"
+        contract_id = str(value.get("contract_id", ""))
+        require(contract_id.startswith("SYNTH:NQ:") if synthetic
+                else not contract_id.startswith("SYNTH:"), "NQ contract identity mismatch")
+        proxy = dict(value, symbol="MNQ", contract_name="M" + value["contract_name"],
+                     tick_value=0.5, point_multiplier=2,
+                     contract_id=contract_id.replace(":NQ:", ":MNQ:").replace(".NQ.", ".MNQ."))
+        validate_instrument(proxy)
+        i = dict(value)
+    else:
+        i = validate_instrument(value)
+    require(re.fullmatch(i["symbol"] + r"[HMUZ]\d{1,4}", i["contract_name"]) is not None,
+            "exact dated MNQ or NQ contract name required")
     require(i["data_source"] == "synthetic" or i["metadata_verified"],
             "verified instrument metadata required")
     require(category != "actual" or i["data_source"] not in ("synthetic", "reconstructed"),
             "actual trades require verified non-synthetic instrument")
     return i
+
+
+def manual_instrument(contract_name, *, verified=False, synthetic=False):
+    """Identity for a user-entered trade. Never a provider or brokerage verification."""
+    require(isinstance(contract_name, str), "contract name required")
+    name = contract_name.strip().upper()
+    match = re.fullmatch(r"(MNQ|NQ)[HMUZ]\d{1,4}", name)
+    require(match is not None, "contract must be a dated MNQ or NQ name such as MNQZ26")
+    require(synthetic or verified is True,
+            "confirm you checked the contract month and size before recording")
+    symbol = match.group(1)
+    return dict(symbol=symbol, contract_name=name,
+                contract_id=("SYNTH:%s:%s" if synthetic else "MANUAL:%s:%s") % (symbol, name),
+                rollover_id="manual-entry", currency="USD",
+                data_source="synthetic" if synthetic else "recorded",
+                metadata_verified=not synthetic, **CONTRACT_SPECS[symbol])
+
+
+def _text(value, label, limit=TEXT_LIMIT):
+    require(value is None or isinstance(value, str), label + " must be text")
+    value = None if value is None else value.strip()
+    require(value is None or len(value) <= limit, label + " is too long")
+    return value or None
+
+
+def account_label(value):
+    value = _text(value, "account label", ACCOUNT_LIMIT)
+    require(value is None or re.search(r"\d{6,}", value) is None,
+            "use an account nickname, not an account number")
+    return value
+
+
+def context_data(value):
+    if value is None:
+        return {}
+    require(isinstance(value, dict) and set(value) <= set(CONTEXT_FIELDS), "unknown context field")
+    return {k: v for k, v in ((k, _text(value[k], k)) for k in value) if v is not None}
+
+
+def strategy_data(value):
+    """Reserved hand-off shape for a future strategy module. Stored, never trusted."""
+    if value is None:
+        return None
+    require(isinstance(value, dict) and set(value) <= set(STRATEGY_FIELDS),
+            "unknown strategy context field")
+    for key in ("provider", "version", "reference_id"):
+        require(_text(value.get(key), key, 200) is not None, "strategy context needs " + key)
+    out = {k: _text(v, k) for k, v in value.items()}
+    if out.get("captured_at") is not None:
+        out["captured_at"] = time_utc(out["captured_at"])
+    return dict(out, validated=False)
 
 
 def plan_data(direction, planned_at=None, entry=None, stop=None, size=None, targets=()):
@@ -219,6 +296,16 @@ def calculate_metrics(trade):
                     if closed else None)
 
 
+_TRADES_TABLE = ("CREATE TABLE {name}(trade_id TEXT PRIMARY KEY, category TEXT NOT NULL "
+                 "CHECK(category IN ('actual','hypothetical','practice','replay')))")
+
+
+def _immutable(db, table):
+    for op in ("UPDATE", "DELETE"):
+        db.execute(f"CREATE TRIGGER immutable_{table}_{op.lower()} BEFORE {op} ON {table} "
+                   "BEGIN SELECT RAISE(ABORT,'immutable journal'); END")
+
+
 class TradingJournal:
     """Use the SAME open SessionStorage instance; no second connection/writer."""
 
@@ -233,8 +320,7 @@ class TradingJournal:
                                        "('journal_trades','journal_records','journal_execution_keys')").fetchone(),
                         "unversioned journal tables")
                 db.execute("INSERT INTO journal_schema VALUES(1)")
-                db.execute("CREATE TABLE journal_trades(trade_id TEXT PRIMARY KEY, category TEXT NOT NULL "
-                           "CHECK(category IN ('actual','hypothetical','replay')))")
+                db.execute(_TRADES_TABLE.format(name="journal_trades"))
                 db.execute("CREATE TABLE journal_records(sequence INTEGER PRIMARY KEY AUTOINCREMENT, "
                            "record_id TEXT UNIQUE NOT NULL, trade_id TEXT NOT NULL REFERENCES journal_trades, "
                            "kind TEXT NOT NULL, recorded_at TEXT NOT NULL, payload BLOB NOT NULL,digest TEXT NOT NULL)")
@@ -243,14 +329,41 @@ class TradingJournal:
                            "trade_id TEXT NOT NULL REFERENCES journal_trades,fill_id TEXT UNIQUE NOT NULL, "
                            "PRIMARY KEY(category,source_key))")
                 for table in ("journal_schema","journal_trades","journal_records","journal_execution_keys"):
-                    for op in ("UPDATE","DELETE"):
-                        db.execute(f"CREATE TRIGGER immutable_{table}_{op.lower()} BEFORE {op} ON {table} "
-                                   "BEGIN SELECT RAISE(ABORT,'immutable journal'); END")
+                    _immutable(db, table)
             else:
                 require(len(row) == 1 and row[0][0] == 1, "unsupported journal schema")
                 for table in ("journal_trades","journal_records","journal_execution_keys"):
                     require(db.execute("SELECT name FROM sqlite_master WHERE name=?",(table,)).fetchone(),
                             "journal schema incomplete")
+        self._allow_practice_category()
+
+    def _allow_practice_category(self):
+        """One-time widening of the category constraint, after a local backup."""
+        storage = self.storage
+        with storage._mutex:
+            db = storage._db
+            sql = db.execute("SELECT sql FROM sqlite_master WHERE name='journal_trades'").fetchone()[0]
+            if "'practice'" in sql:
+                return
+            folder = storage.directory / "backups"
+            folder.mkdir(exist_ok=True)
+            target = sqlite3.connect(folder / ("before-practice-category-%s.sqlite3" % uuid4().hex[:8]))
+            try:
+                db.backup(target)
+            finally:
+                target.close()
+            db.execute("PRAGMA foreign_keys=OFF")
+            try:
+                with storage._transaction():
+                    db.execute(_TRADES_TABLE.format(name="journal_trades_next"))
+                    db.execute("INSERT INTO journal_trades_next SELECT trade_id,category FROM journal_trades")
+                    db.execute("DROP TABLE journal_trades")
+                    db.execute("ALTER TABLE journal_trades_next RENAME TO journal_trades")
+                    _immutable(db, "journal_trades")
+                    require(not db.execute("PRAGMA foreign_key_check").fetchone(),
+                            "journal migration broke references")
+            finally:
+                db.execute("PRAGMA foreign_keys=ON")
 
     def _append(self, trade_id, kind, payload, record_id=None):
         rid = record_id or "journal:"+uuid4().hex
@@ -260,9 +373,15 @@ class TradingJournal:
                                  (rid,trade_id,kind,record["recorded_at"],canonical_bytes(record),digest(record)))
         return rid
 
-    def create(self, *, category, instrument, direction, trade_id=None, setup=None,
-               planned_at=None, planned_entry=None, planned_stop=None, planned_quantity=None,
-               planned_targets=(), reasoning=None):
+    def create(self, **fields):
+        with self.storage._transaction():
+            return self._create(**fields)
+
+    def _create(self, *, category, instrument, direction, trade_id=None, setup=None,
+                planned_at=None, planned_entry=None, planned_stop=None, planned_quantity=None,
+                planned_targets=(), reasoning=None, account=None, context=None,
+                strategy_context=None):
+        """Caller already holds the storage transaction."""
         require(category in CATEGORIES, "explicit trade category required")
         require(direction in ("long","short"), "long or short required")
         i = instrument_metadata(instrument,category)
@@ -271,12 +390,19 @@ class TradingJournal:
         require(p["planned_at"] is None or p["planned_at"] <= now(), "future plan time")
         require(setup is None or isinstance(setup,str), "setup must be text")
         require(reasoning is None or isinstance(reasoning,str), "reasoning must be text")
-        with self.storage._transaction():
-            require(not self.storage._one("SELECT 1 FROM journal_trades WHERE trade_id=?",(tid,)),
-                    "duplicate trade ID")
-            self.storage._db.execute("INSERT INTO journal_trades VALUES(?,?)",(tid,category))
-            self._append(tid,"create",dict(category=category,instrument=i,direction=direction,
-                                            plan=p,setup=setup,reasoning=reasoning))
+        data = dict(category=category,instrument=i,direction=direction,
+                    plan=p,setup=setup,reasoning=reasoning)
+        # Only write the newer optional keys when used, so older records stay identical.
+        if account_label(account) is not None:
+            data["account"] = account_label(account)
+        if context_data(context):
+            data["context"] = context_data(context)
+        if strategy_context is not None:
+            data["strategy_context"] = strategy_data(strategy_context)
+        require(not self.storage._one("SELECT 1 FROM journal_trades WHERE trade_id=?",(tid,)),
+                "duplicate trade ID")
+        self.storage._db.execute("INSERT INTO journal_trades VALUES(?,?)",(tid,category))
+        self._append(tid,"create",data)
         return tid
 
     def history(self, trade_id, *, cutoff_utc=None):
@@ -300,7 +426,11 @@ class TradingJournal:
     def get(self, trade_id, *, cutoff_utc=None):
         records = self.history(trade_id,cutoff_utc=cutoff_utc)
         trade = dict(trade_id=trade_id, **records[0]["data"], fills=[], notes=[],
-                     stops=[], decisions={}, corrections=[])
+                     stops=[], decisions={}, corrections=[], amendments=[],
+                     voided_fills=[], voided=None, review=None)
+        trade.setdefault("account", None)
+        trade.setdefault("context", {})
+        trade.setdefault("strategy_context", None)
         for rec in records[1:]:
             d, kind = rec["data"], rec["kind"]
             if kind == "fill":
@@ -314,6 +444,19 @@ class TradingJournal:
                 trade["decisions"][d["fill_id"]] = {"status":"unavailable"}
             elif kind == "note":
                 trade["notes"].append(d)
+            elif kind == "amend":
+                for key, value in d["changes"].items():
+                    trade[key] = value
+                trade["amendments"].append(dict(d, recorded_at=rec["recorded_at"]))
+            elif kind == "review":
+                trade["review"] = d
+            elif kind == "void_fill":
+                trade["voided_fills"].append(next(f for f in trade["fills"]
+                                                  if f["fill_id"] == d["fill_id"]))
+                trade["fills"] = [f for f in trade["fills"] if f["fill_id"] != d["fill_id"]]
+                trade["decisions"].pop(d["fill_id"], None)
+            elif kind == "void":
+                trade["voided"] = d["reason"]
             elif kind == "stop":
                 trade["stops"].append(dict(record_id=rec["record_id"],**d))
                 trade["decisions"][rec["record_id"]] = {"status":"unavailable"}
@@ -323,7 +466,7 @@ class TradingJournal:
         trade["metrics"] = calculate_metrics(trade)
         return trade
 
-    def list(self, *, category, cutoff_utc=None):
+    def list(self, *, category, cutoff_utc=None, include_voided=False):
         require(category in CATEGORIES, "explicit category required")
         with self.storage._mutex:
             sql = ("SELECT t.trade_id FROM journal_trades t JOIN journal_records r USING(trade_id) "
@@ -332,11 +475,34 @@ class TradingJournal:
             if cutoff_utc is not None:
                 sql += " AND r.recorded_at<=?"
                 args.append(time_utc(cutoff_utc))
-            return [self.get(r[0],cutoff_utc=cutoff_utc) for r in
-                    self.storage._db.execute(sql+" ORDER BY r.sequence",args).fetchall()]
+            trades = [self.get(r[0],cutoff_utc=cutoff_utc) for r in
+                      self.storage._db.execute(sql+" ORDER BY r.sequence",args).fetchall()]
+            return trades if include_voided else [t for t in trades if t["voided"] is None]
+
+    def resolve_source_key(self, category, source_key):
+        """A voided trade releases its executions so a corrected import can reuse them."""
+        while True:
+            key = self.storage._one("SELECT trade_id FROM journal_execution_keys "
+                                    "WHERE category=? AND source_key=?",(category,source_key))
+            if not key or self.get(key["trade_id"])["voided"] is None:
+                return source_key
+            source_key = digest([source_key,"after-void",key["trade_id"]])
+
+    def _open_trade(self, trade_id):
+        trade = self.get(trade_id)
+        require(trade["voided"] is None, "trade is voided; no further changes")
+        return trade
+
+    def _require_stops_inside(self, trade, metrics=None):
+        metrics = metrics or calculate_metrics(trade)
+        for stop in trade["stops"]:
+            require(metrics["entry_at"] is not None and stop["changed_at"] >= metrics["entry_at"]
+                    and (metrics["exit_at"] is None or stop["changed_at"] <= metrics["exit_at"]),
+                    "change would invalidate stop history")
 
     def _add_fill(self, trade_id, fill, source_key):
-        trade = self.get(trade_id)
+        trade = self._open_trade(trade_id)
+        source_key = self.resolve_source_key(trade["category"], source_key)
         require(trade["category"] != "hypothetical", "hypothetical setup cannot contain executions")
         require(fill["executed_at"] <= now(), "future execution")
         key = self.storage._one("SELECT trade_id,fill_id FROM journal_execution_keys "
@@ -351,7 +517,7 @@ class TradingJournal:
         require(not self.storage._one("SELECT 1 FROM journal_execution_keys WHERE fill_id=?",
                                       (fill["fill_id"],)), "duplicate fill ID")
         trade["fills"].append(fill)
-        calculate_metrics(trade)
+        self._require_stops_inside(trade)
         self.storage._db.execute("INSERT INTO journal_execution_keys VALUES(?,?,?,?)",
                                  (trade["category"],source_key,trade_id,fill["fill_id"]))
         self._append(trade_id,"fill",fill)
@@ -366,9 +532,11 @@ class TradingJournal:
     def correct_fill(self, trade_id, fill_id, *, correction_reason, **fields):
         identifier(correction_reason)
         with self.storage._transaction():
-            trade = self.get(trade_id)
+            trade = self._open_trade(trade_id)
             previous = next((f for f in trade["fills"] if f["fill_id"] == fill_id),None)
             require(previous is not None,"unknown fill")
+            require((previous.get("provenance") or {}).get("source") != "synthetic_replay",
+                    "simulator fills are part of the practice record and cannot be edited")
             allowed = {"side","executed_at","price","quantity","commission","fees","reason"}
             require(bool(fields) and set(fields) <= allowed,"invalid correction fields")
             values = {k:previous[k] for k in allowed}
@@ -376,11 +544,7 @@ class TradingJournal:
             f = fill_data(fill_id=fill_id,provenance=previous["provenance"],**values)
             require(f["executed_at"] <= now(),"future execution")
             trade["fills"] = [f if x["fill_id"] == fill_id else x for x in trade["fills"]]
-            metrics = calculate_metrics(trade)
-            for stop in trade["stops"]:
-                require(metrics["entry_at"] is not None and stop["changed_at"] >= metrics["entry_at"]
-                        and (metrics["exit_at"] is None or stop["changed_at"] <= metrics["exit_at"]),
-                        "correction would invalidate stop history")
+            self._require_stops_inside(trade)
             return self._append(trade_id,"correction",dict(fill_id=fill_id,replacement=f,
                                                            reason=correction_reason))
 
@@ -396,7 +560,7 @@ class TradingJournal:
             refs.append(ref)
         require(setup is None or isinstance(setup,str),"setup must be text")
         with self.storage._transaction():
-            self.get(trade_id)
+            self._open_trade(trade_id)
             return self._append(trade_id,"note",dict(text=text,observations=list(observations),
                                 attachments=refs,setup=setup,origin="user_supplied"))
 
@@ -405,7 +569,7 @@ class TradingJournal:
         require(at <= now(),"future stop change")
         require(reason is None or isinstance(reason,str),"reason must be text")
         with self.storage._transaction():
-            t = self.get(trade_id)
+            t = self._open_trade(trade_id)
             require(t["category"] != "hypothetical","hypothetical setup has no actual stop adjustment")
             require(t["metrics"]["entry_at"] is not None and at >= t["metrics"]["entry_at"] and
                     (t["metrics"]["exit_at"] is None or at <= t["metrics"]["exit_at"]),
@@ -413,6 +577,81 @@ class TradingJournal:
             require(not t["stops"] or at >= t["stops"][-1]["changed_at"],"stop time regressed")
             return self._append(trade_id,"stop",dict(changed_at=at,stop=decimal(stop,tick=True,positive=True),
                                                     reason=reason,origin="user_supplied"))
+
+    def amend(self, trade_id, *, reason, **changes):
+        """Audited edit. Changed plan prices lose their before-entry claim."""
+        plan_keys = {"planned_entry","planned_stop","planned_quantity","planned_targets"}
+        allowed = plan_keys|{"setup","reasoning","account","context","strategy_context"}
+        require(_text(reason,"reason") is not None, "edit reason required")
+        require(bool(changes) and set(changes) <= allowed, "invalid edit fields")
+        with self.storage._transaction():
+            t = self._open_trade(trade_id)
+            out = {}
+            for key in ("setup","reasoning"):
+                if key in changes:
+                    out[key] = _text(changes[key],key)
+            if "account" in changes:
+                out["account"] = account_label(changes["account"])
+            if "context" in changes:
+                out["context"] = context_data(changes["context"])
+            if "strategy_context" in changes:
+                out["strategy_context"] = strategy_data(changes["strategy_context"])
+            if plan_keys & set(changes):
+                require(t["category"] != "replay", "simulator plans cannot be edited")
+                old = t["plan"]
+                def pick(key, name):
+                    return changes[key] if key in changes else old[name]
+                out["plan"] = plan_data(t["direction"], now(), pick("planned_entry","entry"),
+                                        pick("planned_stop","stop"),
+                                        pick("planned_quantity","quantity"),
+                                        pick("planned_targets","targets") or ())
+                out.setdefault("original_plan", t.get("original_plan") or old)
+            return self._append(trade_id,"amend",dict(changes=out,reason=reason.strip()))
+
+    def review(self, trade_id, *, rules):
+        """User's own yes/no/not-sure answer per trading rule; latest answer wins."""
+        require(isinstance(rules,list) and 0 < len(rules) <= 30, "1 to 30 rules required")
+        out = []
+        for item in rules:
+            require(isinstance(item,dict) and set(item) == {"rule","followed"}
+                    and item["followed"] in (True,False,None), "rule and followed required")
+            name = _text(item["rule"],"rule",120)
+            require(name is not None and name not in [r["rule"] for r in out],
+                    "rules need distinct names")
+            out.append(dict(rule=name,followed=item["followed"]))
+        with self.storage._transaction():
+            self._open_trade(trade_id)
+            return self._append(trade_id,"review",dict(rules=out,origin="user_supplied"))
+
+    def void_fill(self, trade_id, fill_id, *, reason):
+        require(_text(reason,"reason") is not None, "void reason required")
+        with self.storage._transaction():
+            t = self._open_trade(trade_id)
+            previous = next((f for f in t["fills"] if f["fill_id"] == fill_id),None)
+            require(previous is not None,"unknown fill")
+            require((previous.get("provenance") or {}).get("source") != "synthetic_replay",
+                    "simulator fills are part of the practice record and cannot be removed")
+            t["fills"] = [f for f in t["fills"] if f["fill_id"] != fill_id]
+            self._require_stops_inside(t)
+            return self._append(trade_id,"void_fill",dict(fill_id=fill_id,reason=reason.strip()))
+
+    def void(self, trade_id, *, reason):
+        """Hide a mistaken record from lists and analytics. History is retained."""
+        require(_text(reason,"reason") is not None, "void reason required")
+        with self.storage._transaction():
+            self._open_trade(trade_id)
+            return self._append(trade_id,"void",dict(reason=reason.strip()))
+
+    def audit(self, trade_id):
+        """Edit history without raw imported file content."""
+        out = []
+        for rec in self.history(trade_id):
+            data = dict(rec["data"])
+            for holder in (data, data.get("replacement")):
+                if isinstance(holder,dict) and isinstance(holder.get("provenance"),dict):
+                    holder["provenance"] = {k:v for k,v in holder["provenance"].items() if k != "raw"}
+            out.append(dict(kind=rec["kind"],recorded_at=rec["recorded_at"],data=data))
+        return out
 
     def associate(self, trade_id, *, decision_id, decision_at, session_id=None, snapshot_id=None):
         """Explicit association, not a claim the user saw the snapshot."""

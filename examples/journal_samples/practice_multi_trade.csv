@@ -1,0 +1,7 @@
+side,timestamp,price,quantity,contract,execution_id,commission,fees,reason,account
+buy,2026-12-14T09:31:00-05:00,20000,2,MNQZ26,S-001,1,0.5,opening entry,sample-a
+buy,2026-12-14T09:33:00-05:00,19995,1,MNQZ26,S-002,0.5,0.25,scale in,sample-a
+sell,2026-12-14T09:40:00-05:00,20010,2,MNQZ26,S-003,1,0.5,partial exit,sample-a
+sell,2026-12-14T09:52:00-05:00,20015,1,MNQZ26,S-004,0.5,0.25,final exit,sample-a
+sell,2026-12-15T10:05:00-05:00,20100,1,NQZ26,S-005,2,1,short entry,sample-a
+buy,2026-12-15T10:20:00-05:00,20110,1,NQZ26,S-006,2,1,stopped out,sample-a

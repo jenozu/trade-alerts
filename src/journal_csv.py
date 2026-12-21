@@ -41,6 +41,7 @@ def _prepare(journal, trade_id, content, *, mapping, source, scope, zone=None,
     sha = hashlib.sha256(content).hexdigest()
     trade = journal.get(trade_id)
     require(trade["category"] != "hypothetical","cannot import into hypothetical setup")
+    require(trade["voided"] is None,"trade is voided; no further changes")
     result = dict(file_sha256=sha,trade_id=trade_id,source=source,scope=scope,rows=[],errors=[])
     rows = result["rows"]
     try:
@@ -62,11 +63,14 @@ def _prepare(journal, trade_id, content, *, mapping, source, scope, zone=None,
                 external = val("execution_id")
                 if "execution_id" in mapping:
                     require(external is not None,"mapped execution ID missing")
-                origin = dict(source=source,scope=scope,file_sha256=sha,row=line,raw=row,
+                origin = dict(source=source,scope=scope,file_sha256=sha,row=line,
+                              # Only mapped columns are retained; extra export columns are dropped.
+                              raw={c: row[c] for c in mapping.values()},
                               field_mapping=dict(mapping),timezone=zone,timestamp_format=timestamp_format,
                               external_execution_id=external)
-                key = digest([source,scope,"external",external] if external is not None
-                             else [source,scope,"file",sha,line])
+                key = journal.resolve_source_key(trade["category"],
+                    digest([source,scope,"external",external] if external is not None
+                           else [source,scope,"file",sha,line]))
                 f = fill_data(fill_id="fill:"+uuid4().hex,side=sides[val("side")],
                               executed_at=normalize_timestamp(val("timestamp"),zone,timestamp_format),
                               price=val("price"),quantity=int(val("quantity")),
@@ -87,10 +91,12 @@ def _prepare(journal, trade_id, content, *, mapping, source, scope, zone=None,
     prior = {}
     all_originals = []
     for other in journal.list(category=trade["category"]):
+        voided = {f["fill_id"] for f in other["voided_fills"]}
         for rec in journal.history(other["trade_id"]):
             if rec["kind"] == "fill":
                 original = rec["data"]
-                all_originals.append((other,original))
+                if original["fill_id"] not in voided:
+                    all_originals.append((other,original))
                 keyrow = journal.storage._one("SELECT source_key FROM journal_execution_keys WHERE fill_id=?",
                                                (original["fill_id"],))
                 prior[keyrow[0]] = (other["trade_id"],original)
@@ -105,8 +111,10 @@ def _prepare(journal, trade_id, content, *, mapping, source, scope, zone=None,
                 f["fill_id"] = old["fill_id"]
                 continue
             for other,old in all_originals:
-                if other["instrument"]["contract_id"] != trade["instrument"]["contract_id"]:
+                if other["instrument"]["contract_name"] != trade["instrument"]["contract_name"]:
                     continue
+                if other["account"] and trade["account"] and other["account"] != trade["account"]:
+                    continue  # the same fill price in two named accounts is not a duplicate
                 prov = old.get("provenance") or {}
                 if prov.get("file_sha256") == sha and prov.get("source")==source and prov.get("scope")==scope:
                     continue
