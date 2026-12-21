@@ -6,3 +6,7 @@ From repository root, install requirements and tzdata. Run independently:
 M07 accepts generic execution CSV with side,timestamp,price,quantity,contract and optional commission,fees,execution_id. One trade per import; separate data directories ~/.trade-alerts/m06 and m07. No other running service required. Actual metadata must be verified manually. Do not import confidential records until privacy and backup review.
 Changed files: standalone_mvp3 package and isolated verification workflow only. Existing engines unchanged. Browser smoke test launches each tool sequentially and imports a synthetic closed trade into M07. Full partial exit and replay walkthrough, duplicate import handling, backup/restore, privacy review and D06 independent acceptance remain outstanding. No main merge, provider or live activation.
 Resume: inspect exact head CI logs, fix demonstrated failures, extend browser tests to partial exits and recovery, verify duplicate imports and atomic persistence, then publish exact checkpoint and D06 evidence. No unified integration.
+
+## MVP3 completion
+
+See [docs/MVP3_JOURNAL_ANALYTICS.md](../docs/MVP3_JOURNAL_ANALYTICS.md). Combined app: `python -m standalone_mvp3.app --demo` on port 8768.

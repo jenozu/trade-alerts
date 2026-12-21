@@ -5,15 +5,18 @@ Synthetic replay trades and explicitly verified manual actual records stay separ
 """
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import RLock
 
+from src import journal_transfer
 from src.journal_csv import preview_csv, import_csv
-from src.performance_analytics import PerformanceAnalytics
+from src.journal_ingest import ingest_csv
+from src.performance_analytics import DIMENSIONS, PerformanceAnalytics
 from src.session_storage import SessionStorage
-from src.trading_journal import TradingJournal
+from src.trading_journal import CATEGORIES, TradingJournal, manual_instrument
 
 SYNTHETIC_MNQ = {
     "symbol": "MNQ", "contract_id": "SYNTH:MNQ:MVP3",
@@ -21,9 +24,13 @@ SYNTHETIC_MNQ = {
     "point_multiplier": 2, "currency": "USD", "rollover_id": "synthetic-mvp3",
     "data_source": "synthetic", "metadata_verified": False,
 }
-CATEGORIES = ("actual", "replay", "hypothetical")
 GROUPS = ("setup", "direction", "trading_date", "time_of_day", "day_of_week",
-          "confirmation_status", "adherence", "observation")
+          "clock_session", "session", "account", "symbol", "confirmation_status",
+          "adherence", "rule_adherence", "observation", "strategy_provider")
+FILTERS = ("date_from", "date_to", "account", "symbol", "setup", "direction",
+           "session", "clock_session", "rule_adherence")
+PERIODS = ("day", "week", "month")
+assert set(GROUPS) <= set(DIMENSIONS)
 MAX_CSV_BYTES = 1_000_000
 
 
@@ -55,31 +62,56 @@ class Workbench:
         return datetime.now(timezone.utc).isoformat()
 
     def _trade_view(self, trade_id):
+        """Public projection: no raw imported rows, provenance or snapshot references."""
         t = self.journal.get(trade_id)
+        entry = t["metrics"]["entry_at"]
         return {"trade_id": t["trade_id"], "category": t["category"],
                 "direction": t["direction"], "setup": t["setup"],
-                "plan": t["plan"], "metrics": t["metrics"],
-                "fills": [{k: f.get(k) for k in
-                           ("fill_id", "side", "executed_at", "price", "quantity",
-                            "commission", "fees", "reason")} for f in t["fills"]],
+                "account": t["account"], "context": t["context"],
+                "strategy_context": t["strategy_context"], "reasoning": t["reasoning"],
+                "symbol": t["instrument"]["symbol"],
+                "contract": t["instrument"]["contract_name"],
+                "plan": t["plan"], "metrics": t["metrics"], "entry_at": entry,
+                "voided": t["voided"], "rules": t["review"]["rules"] if t["review"] else [],
+                "edits": len(t["amendments"]) + len(t["corrections"]) + len(t["voided_fills"]),
+                "stops": [{k: x.get(k) for k in ("changed_at", "stop", "reason")} for x in t["stops"]],
+                "fills": [dict({k: f.get(k) for k in
+                                ("fill_id", "side", "executed_at", "price", "quantity",
+                                 "commission", "fees", "reason")},
+                               simulated=(f.get("provenance") or {}).get("source") == "synthetic_replay")
+                          for f in t["fills"]],
                 "notes": [{"text": n["text"], "observations": n["observations"]}
                           for n in t["notes"]]}
+
+    @staticmethod
+    def _instrument(category, payload):
+        name = payload.get("contract_name")
+        if payload.get("instrument") is not None and category in ("actual", "practice"):
+            instrument = payload["instrument"]
+            if category == "actual" and instrument.get("data_source") == "synthetic":
+                raise ValueError("actual trades cannot use synthetic metadata")
+            return instrument
+        if name:
+            return manual_instrument(name, verified=payload.get("verified") is True,
+                                     synthetic=category in ("replay", "hypothetical"))
+        if category == "actual":
+            raise ValueError("actual trades need a contract name and your verification")
+        return SYNTHETIC_MNQ
 
     def create(self, payload):
         category = payload["category"]
         if category not in CATEGORIES:
             raise ValueError("explicit category required")
-        instrument = SYNTHETIC_MNQ if category != "actual" else payload["instrument"]
-        if category == "actual" and instrument.get("data_source") == "synthetic":
-            raise ValueError("actual trades cannot use synthetic metadata")
+        instrument = self._instrument(category, payload)
         with self._lock:
             tid = self.journal.create(
                 category=category, instrument=instrument, direction=payload["direction"],
                 setup=payload.get("setup"), planned_at=payload.get("planned_at"),
                 planned_entry=payload.get("planned_entry"), planned_stop=payload.get("planned_stop"),
                 planned_quantity=payload.get("planned_quantity"),
-                planned_targets=payload.get("planned_targets", []),
-                reasoning=payload.get("reasoning"),
+                planned_targets=payload.get("planned_targets") or [],
+                reasoning=payload.get("reasoning"), account=payload.get("account"),
+                context=payload.get("context"), strategy_context=payload.get("strategy_context"),
             )
             return self._trade_view(tid)
 
@@ -100,14 +132,63 @@ class Workbench:
             self.journal.add_note(tid, text=payload["text"],
                                   observations=payload.get("observations", []),
                                   setup=payload.get("setup"))
-            return self.journal.get(tid)
+            return self._trade_view(tid)
 
     def stop(self, payload):
         with self._lock:
             tid = payload["trade_id"]
             self.journal.add_stop(tid, changed_at=payload["changed_at"],
                                   stop=payload["stop"], reason=payload.get("reason"))
-            return self.journal.get(tid)
+            return self._trade_view(tid)
+
+    def edit(self, action, payload):
+        with self._lock:
+            tid = payload["trade_id"]
+            if action == "amend":
+                self.journal.amend(tid, reason=payload["reason"], **payload["changes"])
+            elif action == "review":
+                self.journal.review(tid, rules=payload["rules"])
+            elif action == "void":
+                self.journal.void(tid, reason=payload["reason"])
+            elif action == "void-fill":
+                self.journal.void_fill(tid, payload["fill_id"], reason=payload["reason"])
+            elif action == "correct-fill":
+                self.journal.correct_fill(tid, payload["fill_id"],
+                                          correction_reason=payload["reason"], **payload["changes"])
+            else:
+                raise ValueError("unsupported edit")
+            return self._trade_view(tid)
+
+    def detail(self, trade_id):
+        with self._lock:
+            return {"trade": self._trade_view(trade_id), "history": self.journal.audit(trade_id)}
+
+    def ingest(self, payload, *, commit=False):
+        with self._lock:
+            raw = payload["csv"]
+            if not isinstance(raw, str) or len(raw.encode("utf-8")) > MAX_CSV_BYTES:
+                raise ValueError("CSV must be UTF-8 text under 1 MB")
+            options = {k: payload[k] for k in ("category", "source", "account", "zone",
+                       "timestamp_format", "mapping", "delimiter", "setup", "verified",
+                       "synthetic") if k in payload}
+            return ingest_csv(self.journal, raw.encode("utf-8"), commit=commit, **options)
+
+    def export(self, form, category=None):
+        with self._lock:
+            if form == "csv":
+                return {"filename": "journal-%s.csv" % category,
+                        "content": journal_transfer.export_csv(self.journal, category)}
+            if form == "json":
+                return {"filename": "journal-history.json", "content": json.dumps(
+                    journal_transfer.export_journal(self.journal), indent=1, allow_nan=False)}
+            raise ValueError("export format must be csv or json")
+
+    def backup(self):
+        with self._lock:
+            result = journal_transfer.backup(self.storage)
+            # Report the file name only; the folder is documented and never echoed.
+            return {"file": Path(result["path"]).name, "trades": result["trades"],
+                    "records": result["records"], "sha256": result["sha256"]}
 
     def replay_sessions(self):
         from src.market_replay import MarketReplay
@@ -200,15 +281,20 @@ class Workbench:
                                for status in ("new", "imported", "duplicate", "invalid")},
                     "committed": commit and not bool(result["errors"])}
 
-    def state(self, category="replay", group_by=None):
+    def state(self, category="replay", group_by=None, filters=None, period=None):
         if category not in CATEGORIES:
             raise ValueError("invalid category")
         if group_by is not None and group_by not in GROUPS:
             raise ValueError("unsupported grouping dimension")
+        if period is not None and period not in PERIODS:
+            raise ValueError("period must be day, week or month")
+        filters = {k: v for k, v in (filters or {}).items() if v}
+        if set(filters) - set(FILTERS):
+            raise ValueError("unsupported filter")
         with self._lock:
             cutoff = self.cutoff()
             report = self.analytics.report(category=category, cutoff_utc=cutoff,
-                                           group_by=group_by)
+                                           group_by=group_by, filters=filters)
             # Public projection strips internal decision references, instrument
             # metadata from raw source CSV, and per-fill provenance.
             report["rows"] = [{
@@ -219,10 +305,22 @@ class Workbench:
                 "has_user_note": r["has_user_note"],
                 "user_reported_followed_plan": r["user_reported_followed_plan"],
                 "realized_events": r["realized_events"],
+                "rules": r["rules"], "reward_risk": r["reward_risk"],
             } for r in report["rows"]]
-            safe = [self._trade_view(t["trade_id"]) for t in self.journal.list(category=category)]
-            return {"category": category, "cutoff": cutoff,
-                    "trades": safe,
-                    "report": report, "persistence": "local" if self._temp is None else "disposable",
+            shown = {r["trade_id"] for r in report["rows"]}
+            every = self.journal.list(category=category, include_voided=True)
+            periods = []
+            if period is not None:
+                periods = [{"period": p["period"], "summary": p["summary"]} for p in
+                           self.analytics.longitudinal(category=category, cutoff_utc=cutoff,
+                                                       period=period, filters=filters)["periods"]]
+            return {"category": category, "cutoff": cutoff, "filters": filters,
+                    "trades": [self._trade_view(t["trade_id"]) for t in every
+                               if t["trade_id"] in shown],
+                    "accounts": sorted({t["account"] for t in every if t["account"]}),
+                    "setups": sorted({t["setup"] for t in every if t["setup"]}),
+                    "voided_count": sum(t["voided"] is not None for t in every),
+                    "report": report, "period": period, "periods": periods,
+                    "persistence": "local" if self._temp is None else "disposable",
                     "safety": {"provider_enabled": False, "orders_enabled": False,
                                "actual_provider_recording_enabled": False}}
