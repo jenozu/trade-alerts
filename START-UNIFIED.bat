@@ -6,12 +6,13 @@ if not exist ".venv\Scripts\python.exe" (
  pause
  exit /b 1
 )
-echo Starting unified synthetic Trade Alerts at http://127.0.0.1:8870
-start "" "http://127.0.0.1:8870"
-".venv\Scripts\python.exe" -m unified.server --port 8870 --demo
-if errorlevel 1 (
- echo FAIL: App terminated with an error. Check port 8870 and dependencies.
- pause
- exit /b 1
-)
-endlocal
+echo === Trade Alerts unified app (SYNTHETIC) ===
+echo Orders are disabled.
+".venv\Scripts\python.exe" -m unified.launch --source synthetic --demo
+set "RC=%ERRORLEVEL%"
+echo.
+if "%RC%"=="0" echo Trade Alerts launcher finished.
+if not "%RC%"=="0" echo FAIL: launcher exit code %RC%. Read the message above.
+echo Log: %USERPROFILE%\.trade-alerts\logs\launcher.log
+pause
+exit /b %RC%

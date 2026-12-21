@@ -1,5 +1,7 @@
 """Actual Chromium seven-tab smoke: UI, scoped fetch, journal-to-analytics propagation."""
 from __future__ import annotations
+import json
+import socket
 import subprocess
 import sys
 import tempfile
@@ -9,11 +11,20 @@ from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
-URL = "http://127.0.0.1:8870"
+from unified.build_info import build_info
+
+
+def free_port():
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
 
 def main():
+    port = free_port()  # never test against an app that is already running
+    URL = f"http://127.0.0.1:{port}"
     with tempfile.TemporaryDirectory(prefix="trade-alerts-unified-") as directory:
-        proc = subprocess.Popen([sys.executable, "-m", "unified.server", "--port", "8870",
+        proc = subprocess.Popen([sys.executable, "-m", "unified.server", "--port", str(port),
                                  "--data-dir", directory, "--demo"],
                                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         try:
@@ -23,6 +34,8 @@ def main():
                 try:
                     with urllib.request.urlopen(URL + "/api/health", timeout=2) as response:
                         assert response.status == 200
+                        served = json.loads(response.read())["build"]
+                        assert served == build_info(), ("wrong build", served)
                     break
                 except OSError:
                     time.sleep(.2)
@@ -36,6 +49,9 @@ def main():
                 page.goto(URL)
                 page.locator("nav button").count() == 7 or (_ for _ in ()).throw(
                     AssertionError("expected seven tabs"))
+                page.get_by_text("data: synthetic · orders disabled").wait_for(timeout=10000)
+                page.get_by_text("commit " + build_info()["commit"]).wait_for(timeout=10000)
+                print("header:", page.locator("#build").inner_text().encode("ascii", "replace").decode())
                 for module in ("M01", "M02", "M03", "M04", "M05", "M06", "M07"):
                     page.locator(f'[data-module="{module}"]').click()
                     frame = page.frame_locator("#view")

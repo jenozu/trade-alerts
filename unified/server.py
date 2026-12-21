@@ -2,19 +2,27 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
+import io
 import json
+import os
+import socket
 import sys
+import uuid
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from standalone.tools import calculate
+from unified.build_info import build_info, describe
 from unified.scoping import scoped_html
 from unified.market_data import MarketDataService, MarketDataUnavailable, SOURCES, CONSUMERS
 from standalone_mvp3.mvp3 import Workbench
 from standalone_mvp3.server import handler_for
 
 ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_DATA = Path.home() / ".trade-alerts" / "unified"
 MAX_BODY = 1_200_000
 M05 = ROOT / "standalone" / "m05"
 sys.path.insert(0, str(M05))
@@ -22,6 +30,26 @@ from monitor import Monitor, fixture  # noqa: E402
 from snr_panel import panel  # noqa: E402
 
 MODULES = ("M01", "M02", "M03", "M04", "M05", "M06", "M07")
+
+
+class JournalInUse(RuntimeError):
+    """Another process holds this data directory's writer lock."""
+
+
+class UnifiedServer(ThreadingHTTPServer):
+    """Exclusive port owner. On Windows, http.server's SO_REUSEADDR lets two servers
+    share one port, so an old instance could silently answer for a new one."""
+    allow_reuse_address = os.name != "nt"
+
+    def server_bind(self):
+        if os.name == "nt":
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
+def journal_id(data_dir):
+    """Comparable identity of a data directory without exposing its path."""
+    return hashlib.sha256(str(Path(data_dir).resolve()).lower().encode()).hexdigest()[:12]
 
 
 def m05_snapshot(query):
@@ -43,11 +71,12 @@ def m05_snapshot(query):
     )
 
 
-def handler_for_unified(workbench, *, port=8870, market=None):
+def handler_for_unified(workbench, *, port=8870, market=None, identity=None):
     """Mount M06/M07 on the same Workbench, adapting their existing handlers."""
     journal = handler_for(workbench, mode="journal", port=port)
     analytics = handler_for(workbench, mode="analytics", port=port)
     market = market or MarketDataService("synthetic")
+    identity = identity or {}
 
     class Handler(journal):
         def log_message(self, *_):
@@ -121,7 +150,8 @@ def handler_for_unified(workbench, *, port=8870, market=None):
                                      "modules": MODULES, "mode": status["source"],
                                      "provider_enabled": status["provider_enabled"],
                                      "provider_activated": status["provider_activated"],
-                                     "orders_enabled": False})
+                                     "orders_enabled": False,
+                                     "build": build_info(), **identity})
             if path == "/api/market-data/status":
                 return self.respond(market.status())
             parts = path.strip("/").split("/")
@@ -151,6 +181,23 @@ def handler_for_unified(workbench, *, port=8870, market=None):
             return self.respond({"error": "not found"}, 404)
 
         def do_POST(self):
+            """Read the bounded body first. Rejecting with it unread makes Windows reset
+            the connection, so the client can lose the 403/404 response."""
+            size = self.headers.get("Content-Length", "")
+            stream = self.rfile
+            if size.isascii() and size.isdigit() and int(size) <= MAX_BODY:
+                self.connection.settimeout(30)
+                try:
+                    self.rfile = io.BytesIO(stream.read(int(size)))
+                except TimeoutError:
+                    self.close_connection = True
+                    return
+            try:
+                self.handle_post()
+            finally:
+                self.rfile = stream
+
+        def handle_post(self):
             if not self.local_host() or not self.local_origin():
                 return self.respond({"error": "loopback host/origin required"}, 403)
             parts = urlsplit(self.path).path.strip("/").split("/")
@@ -187,34 +234,73 @@ def handler_for_unified(workbench, *, port=8870, market=None):
     return Handler
 
 
+def open_workbench(data_dir, demo=False):
+    from src.session_storage import RecordingError
+    try:
+        workbench = Workbench(data_dir)
+    except RecordingError as exc:
+        if "another recorder" in str(exc):
+            raise JournalInUse(str(exc)) from None
+        raise
+    try:
+        if demo and not workbench.replay_sessions():
+            from examples.live_first_market_replay import populate
+            populate(workbench.storage)
+    except BaseException:
+        workbench.close()
+        raise
+    return workbench
+
+
+def serve(server, workbench, market, data_dir, on_start=None):
+    """Serve on an already-bound UnifiedServer until interrupted."""
+    build_info()  # capture first, so later file edits cannot relabel this process
+    instance_id = uuid.uuid4().hex
+    server.RequestHandlerClass = handler_for_unified(
+        workbench, port=server.server_address[1], market=market,
+        identity=dict(instance_id=instance_id, journal_id=journal_id(data_dir),
+                      started_at_utc=datetime.now(timezone.utc).isoformat(timespec="seconds")))
+    if on_start:
+        on_start(instance_id)
+    server.serve_forever()
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Synthetic M01–M07 unified dashboard")
     parser.add_argument("--port", type=int, default=8870)
-    parser.add_argument("--data-dir", type=Path,
-                        default=Path.home() / ".trade-alerts" / "unified")
+    parser.add_argument("--data-dir", type=Path, default=DEFAULT_DATA)
     parser.add_argument("--demo", action="store_true")
     parser.add_argument("--source", choices=SOURCES, default="synthetic",
                         help="shared read-only market data source (default synthetic)")
     args = parser.parse_args(argv)
     if not 1024 <= args.port <= 65535:
         parser.error("port must be 1024–65535")
-    with Workbench(args.data_dir) as workbench:
-        if args.demo and not workbench.replay_sessions():
-            from examples.live_first_market_replay import populate
-            populate(workbench.storage)
-        market = MarketDataService(args.source)
+    try:
+        server = UnifiedServer(("127.0.0.1", args.port), BaseHTTPRequestHandler)
+    except OSError:
+        print(f"FAIL: port {args.port} is already in use. Close the other program or "
+              "choose another --port.", file=sys.stderr, flush=True)
+        return 3
+    with server:
         try:
-            with ThreadingHTTPServer(("127.0.0.1", args.port), handler_for_unified(
-                    workbench, port=args.port, market=market)) as server:
-                print(f"Unified app ({args.source}, read-only, orders disabled): "
-                      f"http://127.0.0.1:{args.port}", flush=True)
+            workbench = open_workbench(args.data_dir, args.demo)
+        except JournalInUse:
+            print("FAIL: this journal is open in another Trade Alerts process. Close it first.",
+                  file=sys.stderr, flush=True)
+            return 4
+        with workbench:
+            market = MarketDataService(args.source)
+            try:
+                print(f"Unified app {describe(build_info())} ({args.source}, read-only, "
+                      f"orders disabled): http://127.0.0.1:{args.port}", flush=True)
                 if args.source != "synthetic":
                     print("ProjectX practice feed PREPARED, NOT ACTIVATED. "
                           "See docs/PHASE2_SHARED_MARKET_DATA.md.", flush=True)
-                server.serve_forever()
-        finally:
-            market.close()
+                serve(server, workbench, market, args.data_dir)
+            finally:
+                market.close()
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

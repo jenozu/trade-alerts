@@ -17,11 +17,34 @@ On activation the service builds `src.live_projectx.local_manager(live=False, ..
 - Same 1m bars + provider feed health → `calculate_chart_levels` (M02/M04).
 - Gaps are approved only when they contain no regularly scheduled CME minute (daily halt/weekend); any other gap is refused (`unclassified_history_gap`).
 
-Activation requires calling `MarketDataService.activate("ACTIVATE-PROJECTX-PRACTICE-READ-ONLY")` in code. **No launcher, CLI flag or HTTP route does this.** Wiring an activation control is a separate owner-authorized step. Credentials stay in `.env` (`PROJECTX_USERNAME`, `PROJECTX_API_KEY`) and need `requirements-live-projectx.txt`.
+Activation requires calling `MarketDataService.activate("ACTIVATE-PROJECTX-PRACTICE-READ-ONLY")` in code, or typing that phrase at the keyboard prompt of `START-PROJECTX-PRACTICE.bat`. **No CLI flag, HTTP route or non-interactive run can activate it.** Credentials stay in `.env` (`PROJECTX_USERNAME`, `PROJECTX_API_KEY`) and need `requirements-live-projectx.txt`.
 
 ## Windows launchers
-- `SETUP-UNIFIED.bat` (existing, once)
-- `START-PHASE2.bat` — synthetic shared data, http://127.0.0.1:8870
-- `START-PHASE2-PRACTICE-PREPARED.bat` — practice source prepared, not activated
-- `TEST-PHASE2.bat` — Phase 2 + unified + engine/adapter tests, PASS/FAIL
-Existing `START-UNIFIED.bat` / `TEST-UNIFIED.bat` still work unchanged.
+- `SETUP-UNIFIED.bat` (once)
+- `START-PHASE2.bat` / `START-UNIFIED.bat` — synthetic data, port 8870
+- `START-PHASE2-PRACTICE-PREPARED.bat` — practice source prepared; can never activate
+- `START-PROJECTX-PRACTICE.bat` — practice source with the owner authorization prompt, port 8880, own journal folder
+- `TEST-PHASE2.bat` — Phase 2 + launcher + unified + engine/adapter tests, PASS/FAIL
+
+All launchers run `unified.launch`:
+- The app takes exclusive ownership of its port, so two instances can never share one.
+- If the port is taken, the launcher names what holds it (version, data source, process ID) and uses the next free port (up to 10). If the same journal is open elsewhere, it stops with instructions: one journal cannot have two writers. It never stops another program.
+- If exactly this version, source and journal is already running, it opens that one.
+- The browser opens only after this instance answers its own health check.
+- The page header shows version, commit, `(modified)` if tracked files were edited, port and data source. An open page warns when its server stops or is replaced.
+- `%USERPROFILE%\.trade-alerts\logs\launcher.log` records each start and stop reason, including "console window closed". A forced kill leaves no stop line.
+
+## Testing actual practice data (owner step, not yet done)
+1. Run `START-PROJECTX-PRACTICE.bat` while MNQ is trading.
+2. Read what it will do, then type the phrase it shows. Enter alone starts the app without connecting.
+3. The window checks M01, M02 and M04 and prints PASS/FAIL per module. The report (no prices or credentials) is `%USERPROFILE%\.trade-alerts\logs\practice-check.json`.
+4. Close the window or press Ctrl+C to disconnect. `START-PHASE2.bat` is the synthetic fallback.
+
+What the phrase authorizes: reading `PROJECTX_USERNAME`/`PROJECTX_API_KEY` from `.env`, logging in to ProjectX, downloading about 7 days of MNQ 1-minute history and streaming MNQ quotes and trades, until that window closes. Nothing else: the adapter's endpoint allow-list has no order or account endpoints.
+
+Limits:
+- "Practice" means ProjectX's simulated-data flag (`live=False`) for contracts and history. The login and the market stream use your normal ProjectX API account.
+- It may displace another client on the same ProjectX market-data session; after three displacements this app stops trying.
+- Holiday closures and early closes are not known. If one falls within the last 7 days, M01/M02/M04 return `unclassified_history_gap` instead of guessing.
+
+Found and fixed by offline rehearsal (`tests/test_practice_rehearsal.py`, real connection manager with a fake provider): the feed handled only about 4 events/s; scheduled halts and weekends marked the feed degraded, so M02/M04 were never fresh; a 3-day warmup lacked the previous session on Mondays and 4h SNR.

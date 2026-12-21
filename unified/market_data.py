@@ -20,6 +20,7 @@ from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import sys
+import time
 from threading import Event, Lock, Thread
 
 import yaml
@@ -34,6 +35,8 @@ SOURCES = ("synthetic", "projectx-practice")
 CONSUMERS = ("M01", "M02", "M04")
 ACTIVATION_PHRASE = "ACTIVATE-PROJECTX-PRACTICE-READ-ONLY"
 MINUTE = timedelta(minutes=1)
+# 7 days: the previous RTH session is complete on a Monday, and 4h SNR has enough bars.
+PRACTICE_SETTINGS = dict(warmup_days=7, minimum_bars=600)
 
 
 class MarketDataUnavailable(RuntimeError):
@@ -153,12 +156,23 @@ class MarketDataService:
 
     def _run(self):
         while not self._stop.is_set():
+            connected = False
             with self._lock:
                 try:
-                    self._manager.step()
+                    # step() handles one hub event, so drain in short batches; a fixed
+                    # sleep per event falls behind a busy market and goes stale.
+                    until = time.monotonic() + 0.05
+                    while time.monotonic() < until and not self._stop.is_set():
+                        self._manager.step()
+                        diag = self._manager.diagnostics()
+                        connected = diag.get("connection") == "connected"
+                        self._reason = diag.get("reason")
+                        if not connected:
+                            break
                 except Exception:
                     self._reason = "connection_or_data_error"
-            self._stop.wait(self._interval)
+            # Always yield so module calculations can take the lock.
+            self._stop.wait(0.005 if connected else self._interval)
 
     def close(self):
         self._stop.set()
@@ -169,6 +183,19 @@ class MarketDataService:
                 self._manager.close()
             except Exception:
                 pass
+
+    def _view(self):
+        """Current view, with regularly scheduled halts/weekends classified first so
+        they do not degrade feed health. Any other gap still does."""
+        view = self._manager.view()
+        store = getattr(self._manager, "store", None)
+        if view and store is not None:
+            closures = set(scheduled_closures(view["completed"], view["instrument"],
+                                              view["as_of_utc"]))
+            if closures - set(store.known_closed_gaps):
+                store.known_closed_gaps.update(closures)
+                view = self._manager.view()
+        return view
 
     # ---- read API ----------------------------------------------------------
     def status(self):
@@ -198,7 +225,7 @@ class MarketDataService:
         if not self._activated:
             raise MarketDataUnavailable("prepared_not_activated")
         with self._lock:
-            view = self._manager.view()
+            view = self._view()
         m01, m02, quality = inputs_from_view(view, self._sessions)
         return (m01 if module == "M01" else m02), quality
 
@@ -215,4 +242,4 @@ class MarketDataService:
 def _practice_manager():
     """Existing read-only adapter, practice (live=False). Credentials from .env."""
     from src.live_projectx import local_manager
-    return local_manager(live=False, warmup_days=3, minimum_bars=600)
+    return local_manager(live=False, **PRACTICE_SETTINGS)

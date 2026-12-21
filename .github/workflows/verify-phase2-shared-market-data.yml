@@ -23,7 +23,7 @@ jobs:
           python -m pip install playwright
           python -m playwright install chromium
       - name: Phase 2 shared market-data tests (no network, no credentials)
-        run: python -m unittest tests.test_phase2_market_data -v
+        run: python -m unittest tests.test_phase2_market_data tests.test_practice_rehearsal tests.test_launcher -v
       - name: M01-M07 unified integration regression
         run: python -m unittest tests.test_unified_integration -v
       - name: Engine and ProjectX adapter parity

@@ -7,14 +7,13 @@ if not exist ".venv\Scripts\python.exe" (
  exit /b 1
 )
 echo === Trade Alerts Phase 2 - ProjectX PRACTICE source PREPARED, NOT ACTIVATED ===
-echo The provider is NOT contacted. M01/M02/M04 demo calculations will report
-echo "market data unavailable: prepared_not_activated". Manual JSON input still works.
+echo The provider is NOT contacted. M01/M02/M04 report prepared_not_activated.
 echo No orders, no production, no live account. See docs\PHASE2_SHARED_MARKET_DATA.md
-start "" "http://127.0.0.1:8870"
-".venv\Scripts\python.exe" -m unified.server --port 8870 --source projectx-practice
-if errorlevel 1 (
- echo FAIL: App terminated with an error. Check port 8870 and dependencies.
- pause
- exit /b 1
-)
-endlocal
+".venv\Scripts\python.exe" -m unified.launch --source projectx-practice
+set "RC=%ERRORLEVEL%"
+echo.
+if "%RC%"=="0" echo Trade Alerts launcher finished.
+if not "%RC%"=="0" echo FAIL: launcher exit code %RC%. Read the message above.
+echo Log: %USERPROFILE%\.trade-alerts\logs\launcher.log
+pause
+exit /b %RC%
