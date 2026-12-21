@@ -37,6 +37,7 @@ All launchers run `unified.launch`:
 ## Testing actual practice data (owner step, not yet done)
 1. Run `START-PROJECTX-PRACTICE.bat` while MNQ is trading.
 2. Read what it will do, then type the phrase it shows. Enter alone starts the app without connecting.
+   It then offers the holiday closures (below). Enter skips them.
 3. The window checks M01, M02 and M04 and prints PASS/FAIL per module. The report (no prices or credentials) is `%USERPROFILE%\.trade-alerts\logs\practice-check.json`.
 4. Close the window or press Ctrl+C to disconnect. `START-PHASE2.bat` is the synthetic fallback.
 
@@ -45,6 +46,30 @@ What the phrase authorizes: reading `PROJECTX_USERNAME`/`PROJECTX_API_KEY` from 
 Limits:
 - "Practice" means ProjectX's simulated-data flag (`live=False`) for contracts and history. The login and the market stream use your normal ProjectX API account.
 - It may displace another client on the same ProjectX market-data session; after three displacements this app stops trying.
-- Holiday closures and early closes are not known. If one falls within the last 7 days, M01/M02/M04 return `unclassified_history_gap` instead of guessing.
+- Holidays: only the two approved closures below are handled. Any other holiday or early close in the last 7 days makes
+  M01/M02/M04 return `unclassified_history_gap` instead of guessing.
 
 Found and fixed by offline rehearsal (`tests/test_practice_rehearsal.py`, real connection manager with a fake provider): the feed handled only about 4 events/s; scheduled halts and weekends marked the feed degraded, so M02/M04 were never fresh; a 3-day warmup lacked the previous session on Mondays and 4h SNR.
+
+## Christmas and New Year closures
+
+| Closure | No matching (ET) | UTC |
+|---|---|---|
+| Christmas | Thu 2026-12-24 13:15 to Sun 2026-12-27 18:00 | 12-24T18:15Z to 12-27T23:00Z |
+| New Year | Thu 2026-12-31 17:00 to Sun 2027-01-03 18:00 | 12-31T22:00Z to 01-03T23:00Z |
+
+Source: `src/cme_calendar.py` (B02, transcribed from owner-supplied CME exports). Third-party 2026 schedules agree. The CME web page
+could not be read by the agent on 2026-12-21, so the owner checks it before approving.
+
+- Approval: type `APPROVE-HOLIDAY-CLOSURES` at the second prompt. It applies to that window only, `live` scope, contract
+  `CON.F.US.MNQ.H27` only, and expires 2027-01-11 23:00 UTC. No CLI flag, HTTP route or file grants it.
+- A gap is accepted only if each of its scheduled minutes is inside an approved closure. A missing minute next to a closure, or any
+  other gap, is still refused.
+- No candles are invented. Higher-timeframe buckets cut short by the early close are left out.
+- Shortened-session levels stay unavailable. On Mon 2026-12-28 the previous day (Dec 24) levels report
+  `approved_closure_intersects_window`; M01 and M04 otherwise work.
+
+## Account ID
+
+Not required. The adapter logs in with `PROJECTX_USERNAME` and `PROJECTX_API_KEY` and never reads `PROJECTX_ACCOUNT_ID` or
+`PROJECTX_CONTRACT_ID`; the contract is found by search. A changed practice account ID needs no edit.
