@@ -41,9 +41,9 @@ jobs:
               Start-Sleep -Milliseconds 750
               try { $health = Invoke-RestMethod "http://127.0.0.1:$port/api/health" -TimeoutSec 3; break } catch {}
             }
-            if (-not $health) { Get-Content $log; throw "$mode did not answer on $port" }
+            if (-not $health) { Get-Content $log; throw "${mode} did not answer on ${port}" }
             $status = Invoke-RestMethod "http://127.0.0.1:$port/api/market-data/status"
-            if ($status.orders_enabled -or $status.provider_activated) { throw "$mode: unsafe status" }
+            if ($status.orders_enabled -or $status.provider_activated) { throw "${mode} reported an unsafe status" }
             "$mode OK: modules=$($health.modules -join ',') version=$($health.build.version) activated=$($status.provider_activated)"
             Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Where-Object { $_.CommandLine -match 'unified.launch' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
             Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue

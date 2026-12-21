@@ -1,0 +1,65 @@
+{
+  "title": "Phase 3 supervised ProjectX practice test (M01-M05)",
+  "checked_at_utc": "2026-12-21T20:23:23+00:00",
+  "operator": "owner, typed authorization phrase at the keyboard",
+  "data_source": "projectx-practice, read-only, orders disabled",
+  "tested_build": {
+    "version": "0.3.0-phase3",
+    "commit": "2e4da53c",
+    "modified": false,
+    "fingerprint": "bcf07518e5a6"
+  },
+  "tested_commit_full": "2e4da53c8c12a6d090de59617eb8bc95f586c3fe",
+  "verification_of_tested_commit": {
+    "report_says_modified": false,
+    "phase3_branch_head_at_check": "2e4da53c8c12a6d090de59617eb8bc95f586c3fe",
+    "fingerprint_recomputed_from_git_archive_of_that_commit": "bcf07518e5a6",
+    "fingerprint_matches_report": true,
+    "last_code_commit_before_it": "afe4524 (later commits are documentation and evidence only)"
+  },
+  "result": {
+    "passed": true,
+    "checks": {
+      "feed": {
+        "passed": true,
+        "detail": "connected, streaming, 6900 completed minutes"
+      },
+      "safety": {
+        "passed": true,
+        "detail": "read-only, orders disabled"
+      },
+      "M01": {
+        "passed": true,
+        "detail": "HTTP 200, source=projectx-practice, SNR on all 6 timeframes, 2.1s"
+      },
+      "M02": {
+        "passed": true,
+        "detail": "HTTP 200, source=projectx-practice, fresh=True, previous_day=final, london=final, overnight=final, premarket=final, 1.0s"
+      },
+      "M03": {
+        "passed": true,
+        "detail": "HTTP 200, source=projectx-practice, report=completed_as_of, 2.6s"
+      },
+      "M04": {
+        "passed": true,
+        "detail": "HTTP 200, source=projectx-practice, fresh=True, 8 drawings, 1.0s"
+      },
+      "M05": {
+        "passed": true,
+        "detail": "HTTP 200, source=projectx-practice, context current=True, setup confirmation unavailable, 1.7s"
+      }
+    }
+  },
+  "expected_not_passing": "M05 setup confirmation is unavailable by design until the strategy decisions are made.",
+  "contains": "no prices, credentials, account identifiers or provider payloads",
+  "integrated_build_after_this_test": {
+    "branch": "integration/m01-m07-consolidated-20261221",
+    "code_changed_since_tested_commit": [
+      "M06/M07: src/trading_journal.py, journal_csv.py, journal_ingest.py, journal_transfer.py, performance_analytics.py",
+      "version string 1.0.0-rc1",
+      "banner and docstring wording"
+    ],
+    "m01_m05_logic_changed": false,
+    "practice_test_on_integrated_build": "not run; activation is owner-only"
+  }
+}
