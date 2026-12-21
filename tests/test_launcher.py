@@ -39,6 +39,8 @@ class LauncherTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.dir = Path(tmp.name)
+        self.addCleanup(setattr, launch, "LOG", launch.LOG)
+        launch.LOG = self.dir / "launcher.log"
 
     def background(self, server):
         thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -95,6 +97,16 @@ class LauncherTests(unittest.TestCase):
         self.assertFalse(launch.is_current(found, "synthetic", self.dir / "other"))
         changed = dict(found, build=dict(found["build"], fingerprint="different"))
         self.assertFalse(launch.is_current(changed, "synthetic", self.dir / "journal"))
+
+    def test_journal_holder_on_a_higher_port_is_found(self):
+        port = self.app()
+        args = ["--no-browser", "--port", str(port - 1), "--data-dir", str(self.dir / "journal")]
+        code, text = self.quiet(launch.main, args)
+        self.assertEqual(code, 0, text)
+        self.assertIn(f"already running at http://127.0.0.1:{port}", text)
+        code, text = self.quiet(launch.main, args + ["--source", "projectx-practice"])
+        self.assertEqual(code, 4, text)
+        self.assertIn(f"port {port}", text)
 
     def test_launcher_process_stays_up_and_explains_conflicts(self):
         env = dict(os.environ, USERPROFILE=str(self.dir), HOME=str(self.dir))

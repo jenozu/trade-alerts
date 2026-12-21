@@ -84,6 +84,37 @@ def is_current(found, source, data_dir):
             and found.get("journal_id") == journal_id(data_dir))
 
 
+def report_occupant(port, found):
+    pid = owner_pid(port)
+    where = f"port {port}" + (f", process {pid}" if pid else "")
+    if found:
+        other = (describe(found["build"]) if found.get("build")
+                 else "an OLDER version that does not report its version")
+        print(f"NOTE: another Trade Alerts is running ({where}): {other}; "
+              f"data: {found.get('mode')}.")
+    else:
+        print(f"NOTE: {where} is used by another program.")
+    log(f"port {port} occupied")
+
+
+def find_journal_holder(preferred, source, data_dir, skip):
+    """After a journal conflict: report running instances on nearby ports, and return
+    the port of an identical one if there is one."""
+    for port in range(preferred, min(preferred + PORT_ATTEMPTS, 65536)):
+        if port == skip:
+            continue
+        try:
+            UnifiedServer(("127.0.0.1", port), BaseHTTPRequestHandler).server_close()
+            continue  # free
+        except OSError:
+            found = health(port)
+        if is_current(found, source, data_dir):
+            return port
+        if found and port > skip and found.get("journal_id") in (None, journal_id(data_dir)):
+            report_occupant(port, found)  # lower ports were already reported
+    return None
+
+
 def acquire_port(preferred, source, data_dir):
     """Return (server, None), or (None, port) if this exact version already runs."""
     last = min(preferred + PORT_ATTEMPTS, 65536) - 1
@@ -91,18 +122,10 @@ def acquire_port(preferred, source, data_dir):
         try:
             return UnifiedServer(("127.0.0.1", port), BaseHTTPRequestHandler), None
         except OSError:
-            found, pid = health(port), owner_pid(port)
+            found = health(port)
         if is_current(found, source, data_dir):
             return None, port
-        where = f"port {port}" + (f", process {pid}" if pid else "")
-        if found:
-            other = (describe(found["build"]) if found.get("build")
-                     else "an OLDER version that does not report its version")
-            print(f"NOTE: another Trade Alerts is running ({where}): {other}; "
-                  f"data: {found.get('mode')}.")
-        else:
-            print(f"NOTE: {where} is used by another program.")
-        log(f"port {port} occupied")
+        report_occupant(port, found)
     raise OSError(f"no free port from {preferred} to {last}")
 
 
@@ -159,6 +182,15 @@ def request_activation(market, *, ask=input, interactive=None):
     return True
 
 
+def reuse(port, browser):
+    url = f"http://127.0.0.1:{port}"
+    print(f"This exact version is already running at {url}. No second copy was started.")
+    log(f"already running {url}")
+    if browser:
+        webbrowser.open(url)
+    return 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Start Trade Alerts and keep it running")
     parser.add_argument("--port", type=int, default=8870, help="first port to try")
@@ -185,15 +217,16 @@ def main(argv=None):
     try:
         server, running = acquire_port(args.port, args.source, args.data_dir)
         if server is None:
-            url = f"http://127.0.0.1:{running}"
-            print(f"This exact version is already running at {url}. No second copy was started.")
-            log(f"already running {url}")
-            if not args.no_browser:
-                webbrowser.open(url)
-            return 0
+            return reuse(running, not args.no_browser)
         port = server.server_address[1]
         url = f"http://127.0.0.1:{port}"
-        workbench = open_workbench(args.data_dir, args.demo)
+        try:
+            workbench = open_workbench(args.data_dir, args.demo)
+        except JournalInUse:
+            running = find_journal_holder(args.port, args.source, args.data_dir, port)
+            if running is None:
+                raise
+            return reuse(running, not args.no_browser)
         if port != args.port:
             print(f"Using free port {port} instead of {args.port}.")
         market = MarketDataService(args.source)
@@ -215,7 +248,7 @@ def main(argv=None):
         return 0
     except JournalInUse:
         print("\nFAIL: the trading journal is already open in another Trade Alerts window.")
-        print("Close that window (see any NOTE above), then run this launcher again.")
+        print("Close that window, then run this launcher again. Any NOTE above says where it is.")
         print("Nothing was changed, and no other program was stopped.")
         log("failed: journal in use")
         return 4
