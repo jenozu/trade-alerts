@@ -1,0 +1,30 @@
+{
+  "work": "MVP3 M06 Trading Journal and M07 Performance Analytics",
+  "date": "2026-12-21",
+  "base_commit": "12f24d8ec5bd15c395bcfca27327942fd314a46c",
+  "verified_code_commit": "ff2983779677c6780a313d11fd33119e5a636395",
+  "data": "synthetic fixtures and sanitized samples only; no provider, broker or credential access",
+  "github_actions": [
+    {"workflow": "Verify MVP3 journal and analytics", "run": 50879900817, "result": "success", "scope": "ubuntu and windows: focused tests, standalone browser walkthrough, unified application check"},
+    {"workflow": "Verify Live First performance analytics", "run": 50879916508, "result": "success", "scope": "includes full repository regression: 1546 passed, 10 subtests passed"},
+    {"workflow": "Verify Live First trading journal", "run": 50879916707, "result": "success", "scope": "full repository regression 1546 passed; pinned compatibility 27 passed; Windows journal 41 passed"},
+    {"workflow": "A06 synthetic security regression", "run": 50879916692, "result": "success"}
+  ],
+  "earlier_runs_not_passing": [
+    {"run": 50878106172, "commit": "8828bdd4", "reason": "Ubuntu browser walkthrough: label overflowed a 390px screen; fixed in 33602fdd"},
+    {"run": 50878930059, "commit": "33602fdd", "reason": "Windows browser check read analytics totals before redraw; fixed in ff298377"},
+    {"run": 50878108118, "commit": "8828bdd4", "reason": "Manually dispatched Barchart workflow hit its own 15 minute limit during the full suite; full suite passed in the runs above"}
+  ],
+  "local_windows": {
+    "setup_bat_fresh_clone": "PASS (commit 8828bdd4)",
+    "test_bat_fresh_clone": "PASS, 109 tests, 7 subtests, three browser walkthroughs (commit 8828bdd4)",
+    "start_bat": "PASS: health endpoint answered on a test port with a temporary data folder",
+    "unified_browser_check": "PASS: M01-M07 tabs",
+    "timing_500_trades_seconds": {"import": 0.45, "journal_view": 0.38, "analytics_view": 0.69}
+  },
+  "not_verified": [
+    "Real broker export formats",
+    "Independent D06 acceptance",
+    "Owner acceptance on the owner's own journal data"
+  ]
+}
