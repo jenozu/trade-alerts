@@ -12,7 +12,8 @@ def scoped_html(html: str, module: str) -> str:
     if module in ("M01", "M02", "M03", "M04"):
         return html.replace('fetch("/calculate"', f'fetch("/modules/{module}/calculate"')
     if module == "M05":
-        return html.replace("fetch('/snapshot?", f"fetch('/modules/{module}/snapshot?")
+        return (html.replace("fetch('/snapshot?", f"fetch('/modules/{module}/snapshot?")
+                .replace("fetch('/context')", f"fetch('/modules/{module}/context')"))
     if module in ("M06", "M07"):
         # Existing journal/analytics pages call req("/api/...") exclusively.
         # Rebase only those route strings; leave all other content untouched.

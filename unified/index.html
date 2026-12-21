@@ -7,7 +7,7 @@
 <div id="notice" role="alert" hidden></div>
 <div class="shell"><nav id="tabs" role="tablist" aria-label="Trading modules"></nav>
 <main id="workspace"><iframe id="view" title="Selected module" referrerpolicy="no-referrer"></iframe></main>
-<p class="short"><span id="inputs">All calculations use synthetic or explicit manual inputs. No live provider or broker connectivity.</span> No order placement. M06 and M07 share one local journal ledger. M01, M02 and M04 read one shared read-only market-data service (synthetic by default); M03 and M05 keep their own synthetic inputs.</p></div>
+<p class="short"><span id="inputs">All calculations use synthetic or explicit manual inputs. No live provider or broker connectivity.</span> No order placement. M06 and M07 share one local journal ledger. M01–M05 can read one shared read-only market-data service (synthetic by default; synthetic M03 and M05 use their own fixtures).</p></div>
 <footer>Private loopback workspace · Local persistence in ~/.trade-alerts/unified · Existing standalone launchers remain available</footer>
 <script>
 const modules=[
@@ -44,7 +44,7 @@ async function check(){
  notice("");
  $("health").textContent=x.service+" · data: "+x.mode+(x.provider_enabled?(x.provider_activated?" (active, read-only)":" (prepared, not active)"):"")+" · orders disabled";
  $("build").textContent="v"+b.version+" · commit "+b.commit+(b.modified?" (modified)":"")+" · port "+location.port;
- if(x.provider_enabled)$("inputs").textContent="M01, M02 and M04 "+(x.provider_activated?"use read-only ProjectX practice data.":"are set to ProjectX practice data, which is not activated.")+" Other modules use synthetic or manual inputs.";
+ if(x.provider_enabled)$("inputs").textContent="M01–M05 "+(x.provider_activated?"use read-only ProjectX practice data.":"are set to ProjectX practice data, which is not activated.")+" Other modules use manual inputs.";
 }
 check();setInterval(check,5000);
 </script></body></html>

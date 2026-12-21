@@ -200,6 +200,10 @@ def handler_for_unified(workbench, *, port=8870, market=None, identity=None):
                     body = scoped_html(body, module)
                     return self.headers_for(200, "text/html; charset=utf-8",
                                             body.encode("utf-8"))
+                if module == "M05" and inner == "/context":
+                    if market.source == "synthetic":
+                        return self.respond({"market_data": {"source": "synthetic"}})
+                    return self.calculated(module, lambda: market.calculate(module))
                 if module == "M05" and inner == "/snapshot":
                     try:
                         return self.respond(m05_snapshot(parse_qs(route.query)))
@@ -210,6 +214,20 @@ def handler_for_unified(workbench, *, port=8870, market=None, identity=None):
                     return self.delegate(delegate, "do_GET",
                                          inner + ("?" + route.query if route.query else ""))
             return self.respond({"error": "not found"}, 404)
+
+        def calculated(self, module, work):
+            try:
+                result = work()
+            except MarketDataUnavailable as exc:
+                return self.respond({"error": "market data unavailable", "reason": str(exc)}, 503)
+            except (KeyError, TypeError, ValueError) as exc:
+                return self.respond({"error": str(exc)}, 400)
+            except Exception as exc:
+                # Type only: messages could carry provider text or prices.
+                print(f"{module} calculation failed: {type(exc).__name__}",
+                      file=sys.stderr, flush=True)
+                return self.respond({"error": "calculation failed"}, 500)
+            return self.respond(result)
 
         def do_POST(self):
             """Read the bounded body first. Rejecting with it unread makes Windows reset
@@ -246,21 +264,11 @@ def handler_for_unified(workbench, *, port=8870, market=None, identity=None):
                     payload = json.loads(self.rfile.read(size))
                     if payload is not None and not isinstance(payload, dict):
                         raise ValueError("canonical object or null required")
-                    if payload is None and module in CONSUMERS:
-                        result = market.calculate(module)
-                    else:
-                        result = calculate(module, payload)
-                except MarketDataUnavailable as exc:
-                    return self.respond({"error": "market data unavailable",
-                                         "reason": str(exc)}, 503)
                 except (KeyError, TypeError, ValueError) as exc:
                     return self.respond({"error": str(exc)}, 400)
-                except Exception as exc:
-                    # Type only: messages could carry provider text or prices.
-                    print(f"{module} calculation failed: {type(exc).__name__}",
-                          file=sys.stderr, flush=True)
-                    return self.respond({"error": "calculation failed"}, 500)
-                return self.respond(result)
+                shared = payload is None and module in CONSUMERS
+                return self.calculated(module, lambda: market.calculate(module) if shared
+                                       else calculate(module, payload))
             if module in ("M06", "M07"):
                 delegate = journal if module == "M06" else analytics
                 return self.delegate(delegate, "do_POST", inner)

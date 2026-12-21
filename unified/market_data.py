@@ -34,7 +34,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "src") not in sys.path:
     sys.path.append(str(ROOT / "src"))
 SOURCES = ("synthetic", "projectx-practice")
-CONSUMERS = ("M01", "M02", "M04")
+CONSUMERS = ("M01", "M02", "M03", "M04", "M05")
 ACTIVATION_PHRASE = "ACTIVATE-PROJECTX-PRACTICE-READ-ONLY"
 MINUTE = timedelta(minutes=1)
 # 7 days: the previous RTH session is complete on a Monday, and 4h SNR has enough bars.
@@ -271,6 +271,21 @@ class MarketDataService:
                     view = self._manager.view()
             return view
 
+    def _analysis_view(self):
+        """View plus the live app's trade-receipt deadline, read under one lock."""
+        if not self._activated:
+            raise MarketDataUnavailable("prepared_not_activated")
+        with self._lock, getattr(self._manager, "lock", None) or nullcontext():
+            view = self._view()
+            calendar = self._calendar
+            store = getattr(self._manager, "store", None)
+            if view and store is not None:
+                clocks = (store.last_event, store.last_trade, store.last_trade_time)
+                view["provider_expires_utc"] = (
+                    (min(clocks) + timedelta(seconds=self._manager.receipt_age)).isoformat()
+                    if all(clocks) else None)
+        return view, calendar
+
     # ---- read API ----------------------------------------------------------
     def status(self):
         diag = None
@@ -289,8 +304,8 @@ class MarketDataService:
 
     def inputs(self, module):
         """Detached input payload for a consumer module."""
-        if module not in CONSUMERS:
-            raise ValueError("module is not a market-data consumer")
+        if module not in ("M01", "M02", "M04"):
+            raise ValueError("module has no calculation payload")
         if self.source == "synthetic":
             with self._lock:
                 if self._synthetic is None:
@@ -327,11 +342,33 @@ class MarketDataService:
 
     def _compute(self, module):
         from standalone.tools import calculate
+        if module in ("M03", "M05"):
+            return self._compute_analysis(module)
         payload, quality = self.inputs(module)
         result = calculate(module, payload)
         result = dict(result) if isinstance(result, dict) else {"result": result}
         result["market_data"] = dict(source=self.source, quality=quality,
                                      as_of_utc=payload["as_of_utc"])
+        return result
+
+
+    def _compute_analysis(self, module):
+        if self.source == "synthetic":
+            if module == "M05":
+                raise MarketDataUnavailable("activation_not_applicable")
+            from standalone.tools import calculate
+            return calculate("M03")  # unchanged fixture report
+        from unified.analysis_views import monitor_context, premarket_report
+        view, calendar = self._analysis_view()
+        approved = _closures_for(view, calendar)
+        levels = level_inputs(view, self._sessions, calendar, approved)  # same gap rule
+        if module == "M03":
+            result, quality = premarket_report(view, approved), {"status": "observed_only"}
+        else:
+            m01, quality = snr_inputs(view, calendar, approved)
+            result = monitor_context(m01, levels, self._sessions)
+        result["market_data"] = dict(source=self.source, quality=quality,
+                                     as_of_utc=view["as_of_utc"])
         return result
 
 
