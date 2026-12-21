@@ -21,6 +21,7 @@ def free_port():
 
 
 def main():
+    shots = tempfile.mkdtemp(prefix="trade-alerts-shots-")
     port = free_port()  # never test against an app that is already running
     URL = f"http://127.0.0.1:{port}"
     with tempfile.TemporaryDirectory(prefix="trade-alerts-unified-") as directory:
@@ -71,7 +72,14 @@ def main():
                         frame.locator("#analytics-refresh").click()
                         frame.get_by_text("unified", exact=False) if False else None
                         frame.locator("#analytics-stats .stat").first.wait_for(timeout=30000)
-                    page.screenshot(path=f"unified-browser-{module}.png",full_page=False)
+                    page.wait_for_timeout(200)
+                    inner = frame.locator("body").evaluate(
+                        "b => [document.documentElement.scrollHeight, innerHeight]")
+                    assert inner[0] <= inner[1] + 2, (module, "nested scrolling", inner)
+                    if module == "M04":
+                        frame.get_by_role("button", name="Sync drawings").click()
+                        assert frame.locator("line.level").count(), "M04 drew no level lines"
+                    page.screenshot(path=str(Path(shots) / f"{module}.png"), full_page=False)
                     assert not errors, (module, errors)
                     print(module, "tab and interaction passed", flush=True)
                 browser.close()
