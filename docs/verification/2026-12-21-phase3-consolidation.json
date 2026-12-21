@@ -1,0 +1,26 @@
+{
+  "checked_on": "2026-12-21",
+  "trial_merge": {
+    "phase3_head": "228699b2a4115808a1bf77cbcbba42b1439e1f1a",
+    "mvp3_head": "d1a3807409493a42fc654bf1d776d9d81c1eb3f4",
+    "merge_base": "12f24d8",
+    "conflicts": 0,
+    "local_merge_commit_not_pushed": "ccebce3"
+  },
+  "combined_tree_tests": {
+    "files": ["test_unified_integration", "test_phase3_analysis_views", "test_phase2_market_data", "test_phase2_responsiveness", "test_practice_rehearsal", "test_launcher", "test_mvp3_analytics", "test_mvp3_http", "test_mvp3_journal", "test_trading_journal", "test_performance_analytics"],
+    "passed": 136,
+    "subtests_passed": 10,
+    "failed": 0
+  },
+  "combined_tree_browser_check": "unified.browser_check: M01-M07 passed (synthetic)",
+  "recheck_after_mvp3_advanced": {
+    "mvp3_head": "10285736b59bf778a5166b8510feb4878f347b61",
+    "phase3_head": "30b4031e7e741a2e5b3d1a837ae9ac31e2c4937c",
+    "conflicts": 0,
+    "unified_walkthrough": "passed",
+    "browser_check": "M01-M07 passed (synthetic)"
+  },
+  "platform": "Windows 11, offline, fake provider",
+  "not_covered": ["full repository suite on the combined tree", "real ProjectX data", "existing journal database migration"]
+}

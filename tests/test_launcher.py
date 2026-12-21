@@ -11,8 +11,10 @@ import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest import mock
 
 from tests import test_practice_rehearsal
+from tests.test_phase3_analysis_views import Pinned
 from unified import launch, practice_check
 from unified.build_info import build_info
 from unified.market_data import ACTIVATION_PHRASE, MarketDataService
@@ -168,10 +170,16 @@ class LauncherTests(unittest.TestCase):
         rehearsal = test_practice_rehearsal.RehearsalTests()
         self.addCleanup(rehearsal.doCleanups)
         port = self.app(rehearsal.start(5), "practice")
+        # M03 checks its trade-receipt deadline against the clock: hold it at the fixture.
+        for name in ("src.live_first_runtime.datetime", "src.premarket_refresh_service.datetime",
+                     "unified.analysis_views.datetime"):
+            patcher = mock.patch(name, Pinned)
+            patcher.start()
+            self.addCleanup(patcher.stop)
         result, text = self.quiet(practice_check.run, f"http://127.0.0.1:{port}", timeout=60, report=report)
         self.assertTrue(result, text)
         saved = json.loads(report.read_text(encoding="utf-8"))
-        self.assertEqual(set(saved["checks"]), {"feed", "safety", "M01", "M02", "M04"})
+        self.assertEqual(set(saved["checks"]), {"feed", "safety", "M01", "M02", "M03", "M04", "M05"})
 
 
 if __name__ == "__main__":

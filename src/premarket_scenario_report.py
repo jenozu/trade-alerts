@@ -126,7 +126,7 @@ def _structure(snap: Mapping[str, Any]) -> dict[str, Any]:
         "legacy_htf_aggregate": {"value": snap["htf_context"],
                                  "note": "legacy aggregate; not a session-bias recommendation"},
         # A CHoCH (or any single frame) never sets bias; hierarchy is C01 D02.
-        "session_bias": _withheld("session bias / HTF hierarchy is an unresolved owner decision (C01 D02); "
+        "session_bias": _withheld("session bias withheld: C01 D02 hierarchy is approved, but protected structure and conflict detection are undefined; "
                                   "no frame, including a CHoCH, sets bias"),
     }
 

@@ -1,4 +1,4 @@
-"""M01/M02/M04 acceptance check for an ALREADY ACTIVATED practice feed.
+"""M01-M05 acceptance check for an ALREADY ACTIVATED practice feed.
 It cannot activate anything. Results contain no prices, credentials or identifiers."""
 from __future__ import annotations
 
@@ -48,6 +48,13 @@ def evaluate(status, results):
             ok = not missing
             detail += (f", no SNR yet for {', '.join(missing)}" if missing
                        else ", SNR on all 6 timeframes")
+        elif module == "M03":
+            ok = body.get("sections") is not None
+            detail += f", report={body.get('status')}" if ok else f", {body.get('reason')}"
+        elif module == "M05":
+            ok = body.get("context_current") is True and body.get("entry_eligible") is False
+            detail += (f", context current={body.get('context_current')}"
+                       ", setup confirmation unavailable")
         else:
             ok = body.get("fresh") is True
             detail += f", fresh={body.get('fresh')}"
@@ -66,13 +73,14 @@ def evaluate(status, results):
 
 
 def run(url, *, timeout=180, report=REPORT):
-    print(f"\nChecking M01, M02 and M04 against practice data (up to {timeout} seconds)...",
+    print(f"\nChecking M01-M05 against practice data (up to {timeout} seconds)...",
           flush=True)
     deadline, checks, seconds = time.monotonic() + timeout, {}, {}
 
     def calculate(module):
         start = time.monotonic()
-        response = _call(f"{url}/modules/{module}/calculate", b"null")
+        response = (_call(f"{url}/modules/M05/context") if module == "M05"
+                    else _call(f"{url}/modules/{module}/calculate", b"null"))
         seconds[module] = time.monotonic() - start
         return response
     while True:
@@ -83,7 +91,7 @@ def run(url, *, timeout=180, report=REPORT):
                 print("Practice feed is not activated; nothing checked.", flush=True)
                 return False
             if status.get("reason") == "streaming" or expired:
-                checks = evaluate(status, {m: calculate(m) for m in ("M01", "M02", "M04")})
+                checks = evaluate(status, {m: calculate(m) for m in ("M01", "M02", "M03", "M04", "M05")})
                 for module, spent in seconds.items():
                     ok, detail = checks[module]
                     checks[module] = (ok, f"{detail}, {spent:.1f}s")
@@ -95,7 +103,7 @@ def run(url, *, timeout=180, report=REPORT):
         time.sleep(min(3, max(0, deadline - time.monotonic())))
     for name, (ok, detail) in checks.items():
         print(f"  {'PASS' if ok else 'FAIL'}  {name}: {detail}", flush=True)
-    print("PASS: practice data reached M01, M02 and M04." if passed else
+    print("PASS: practice data reached M01 to M05." if passed else
           "NOT PASSED: see the FAIL lines. If MNQ is closed, try again in market hours.", flush=True)
     print("The check is finished. The app and feed keep running until you close this window.",
           flush=True)

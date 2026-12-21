@@ -158,7 +158,7 @@ class ServerTests(unittest.TestCase):
         code, health = self.call(port, "/api/health")
         self.assertEqual((code, health["mode"], health["orders_enabled"]), (200, "synthetic", False))
         code, status = self.call(port, "/api/market-data/status")
-        self.assertEqual(status["consumers"], ["M01", "M02", "M04"])
+        self.assertEqual(status["consumers"], ["M01", "M02", "M03", "M04", "M05"])
         for module in ("M01", "M02", "M04"):
             code, result = self.call(port, f"/modules/{module}/calculate", "null")
             self.assertEqual(code, 200, result)
@@ -174,8 +174,13 @@ class ServerTests(unittest.TestCase):
         self.assertFalse(health["provider_activated"])
         code, result = self.call(port, "/modules/M01/calculate", "null")
         self.assertEqual((code, result["reason"]), (503, "prepared_not_activated"))
+        # M03 and M05 use the same source: no silent synthetic substitution.
+        code, result = self.call(port, "/modules/M03/calculate", "null")
+        self.assertEqual((code, result["reason"]), (503, "prepared_not_activated"))
+        code, result = self.call(port, "/modules/M05/context")
+        self.assertEqual((code, result["reason"]), (503, "prepared_not_activated"))
         # Manual explicit JSON input still works without the provider.
-        code, _ = self.call(port, "/modules/M03/calculate", "null")
+        code, _ = self.call(port, "/modules/M03/calculate", "{}")
         self.assertEqual(code, 200)
 
 
