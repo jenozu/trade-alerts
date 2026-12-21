@@ -37,6 +37,13 @@ ACTIVATION_PHRASE = "ACTIVATE-PROJECTX-PRACTICE-READ-ONLY"
 MINUTE = timedelta(minutes=1)
 # 7 days: the previous RTH session is complete on a Monday, and 4h SNR has enough bars.
 PRACTICE_SETTINGS = dict(warmup_days=7, minimum_bars=600)
+# Holiday closures go through the B02 gate (src.cme_calendar). Nothing is approved
+# until the owner types this phrase; the approval lasts for that process only.
+HOLIDAY_APPROVAL_PHRASE = "APPROVE-HOLIDAY-CLOSURES"
+HOLIDAY_NAMES = ("christmas", "new_year")
+HOLIDAY_CONTRACT = "CON.F.US.MNQ.H27"
+# The New Year closure leaves the 7-day warmup window on 2027-01-10.
+HOLIDAY_VALID_UNTIL = datetime(2027, 1, 11, 23, tzinfo=timezone.utc)
 
 
 class MarketDataUnavailable(RuntimeError):
@@ -61,16 +68,23 @@ def _synthetic_m02():
                 feed=fresh(cutoff, rows))
 
 
-def scheduled_closures(rows, instrument, cutoff):
-    """Classify only gaps that contain no regularly scheduled CME minute
-    (daily halt, weekend). Anything else stays unclassified and is rejected."""
+def holiday_intervals():
+    """The exact B02 candidate intervals offered to the owner, (name, start, end)."""
+    from src.cme_calendar import CANDIDATES
+    return tuple((name, *map(datetime.fromisoformat, CANDIDATES[name])) for name in HOLIDAY_NAMES)
+
+
+def scheduled_closures(rows, instrument, cutoff, holidays=()):
+    """Classify only gaps in which every regularly scheduled CME minute lies inside
+    an owner-approved holiday interval (with none approved: daily halt and weekend
+    only). Anything else stays unclassified and is rejected."""
     from src.live_contracts import validate_candle_series, is_scheduled_trading_minute, utc
     approved = []
     for a, b in validate_candle_series(rows, instrument, "1m", cutoff):
         t, end = utc(a, "gap"), utc(b, "gap")
         scheduled = False
         while t < end:
-            if is_scheduled_trading_minute(t):
+            if is_scheduled_trading_minute(t) and not any(lo <= t < hi for lo, hi in holidays):
                 scheduled = True
                 break
             t += MINUTE
@@ -79,7 +93,15 @@ def scheduled_closures(rows, instrument, cutoff):
     return tuple(approved)
 
 
-def inputs_from_view(view, sessions_config):
+def holidays_for(calendar, view):
+    """Approved live-scope closures for this view's exact contract and cutoff."""
+    if calendar is None:
+        return ()
+    return calendar.permitted_closures(view["instrument"].get("contract_id"), "live",
+                                       datetime.fromisoformat(view["as_of_utc"].replace("Z", "+00:00")))
+
+
+def inputs_from_view(view, sessions_config, calendar=None):
     """Map one detached ConnectionManager.view() onto M01 and M02 inputs,
     reusing the validated live aggregation and six-timeframe SNR seeding."""
     from src.live_first_runtime import aggregate, seed_inputs, expected_observed_opens
@@ -88,7 +110,7 @@ def inputs_from_view(view, sessions_config):
         raise MarketDataUnavailable("no_completed_history")
     cutoff, inst = view["as_of_utc"], view["instrument"]
     rows, preview = view["completed"], view.get("provisional")
-    approved = scheduled_closures(rows, inst, cutoff)
+    approved = scheduled_closures(rows, inst, cutoff, holidays_for(calendar, view))
     try:
         frames, previews, gaps = aggregate(rows, preview, inst, cutoff, approved)
     except ValueError:
@@ -132,8 +154,24 @@ class MarketDataService:
         self._reason = None if source == "synthetic" else "prepared_not_activated"
         self._sessions = yaml.safe_load((ROOT / "config" / "sessions.yaml").read_text())
         self._synthetic = None
+        self._calendar = None
 
     # ---- lifecycle -------------------------------------------------------
+    def approve_holidays(self, phrase, *, approved_on=None):
+        """Record the owner's approval of the holiday intervals for this process."""
+        from src.cme_calendar import Approval, ReviewedCalendar
+        if self.source != "projectx-practice":
+            raise MarketDataUnavailable("activation_not_applicable")
+        if phrase != HOLIDAY_APPROVAL_PHRASE:
+            raise MarketDataUnavailable("holiday_approval_phrase_required")
+        approved_on = approved_on or datetime.now(timezone.utc).date()
+        approval = Approval(contract_id=HOLIDAY_CONTRACT, scope="live",
+                            intervals=tuple((a, b) for _, a, b in holiday_intervals()),
+                            approved_by="owner (typed at launch)", approved_on=approved_on,
+                            valid_until=HOLIDAY_VALID_UNTIL, revalidated=True)
+        with self._lock:
+            self._calendar = ReviewedCalendar(enabled=True, approvals=(approval,))
+
     def activate(self, phrase):
         """Start the practice read-only feed. Requires the exact phrase."""
         if self.source != "projectx-practice":
@@ -191,7 +229,8 @@ class MarketDataService:
         store = getattr(self._manager, "store", None)
         if view and store is not None:
             closures = set(scheduled_closures(view["completed"], view["instrument"],
-                                              view["as_of_utc"]))
+                                              view["as_of_utc"],
+                                              holidays_for(self._calendar, view)))
             if closures - set(store.known_closed_gaps):
                 store.known_closed_gaps.update(closures)
                 view = self._manager.view()
@@ -209,6 +248,7 @@ class MarketDataService:
                     provider_enabled=self.source != "synthetic",
                     provider_activated=self._activated,
                     consumers=list(CONSUMERS), reason=self._reason,
+                    holiday_closures_approved=self._calendar is not None,
                     connection=(diag or {}).get("connection"),
                     completed_count=(diag or {}).get("completed_count"))
 
@@ -226,7 +266,8 @@ class MarketDataService:
             raise MarketDataUnavailable("prepared_not_activated")
         with self._lock:
             view = self._view()
-        m01, m02, quality = inputs_from_view(view, self._sessions)
+            calendar = self._calendar
+        m01, m02, quality = inputs_from_view(view, self._sessions, calendar)
         return (m01 if module == "M01" else m02), quality
 
     def calculate(self, module):

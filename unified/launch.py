@@ -18,8 +18,9 @@ from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 from unified.build_info import build_info, describe
-from unified.market_data import (ACTIVATION_PHRASE, SOURCES, MarketDataService,
-                                 MarketDataUnavailable)
+from unified.market_data import (ACTIVATION_PHRASE, HOLIDAY_APPROVAL_PHRASE,
+                                 HOLIDAY_CONTRACT, HOLIDAY_VALID_UNTIL, SOURCES,
+                                 MarketDataService, MarketDataUnavailable, holiday_intervals)
 from unified.server import (DEFAULT_DATA, ROOT, JournalInUse, UnifiedServer, journal_id,
                             open_workbench, serve)
 
@@ -143,7 +144,32 @@ def open_when_ready(url, port, instance_id, browser):
     log("health check never answered")
 
 
-def request_activation(market, *, ask=input, interactive=None):
+def offer_holiday_closures(market, ask, now):
+    """Separate owner approval of exact closure intervals. Declining changes nothing."""
+    from src.live_contracts import SESSION_TZ
+    if now >= HOLIDAY_VALID_UNTIL:
+        return
+    print("\n--- Holiday closures (optional, this window only) ---")
+    for name, start, end in holiday_intervals():
+        a, b = (t.astimezone(SESSION_TZ).strftime("%a %d %b %Y %H:%M") for t in (start, end))
+        print(f"  {name.replace('_', ' ')}: no MNQ trading from {a} to {b} ET")
+    print("Check these against https://www.cmegroup.com/trading-hours before approving.")
+    print(f"Approval covers {HOLIDAY_CONTRACT} only. Without it, a holiday inside the last")
+    print("7 days makes M01/M02/M04 report unclassified_history_gap.")
+    print(f"To approve, type exactly:  {HOLIDAY_APPROVAL_PHRASE}")
+    try:
+        answer = ask("Or press Enter to skip: ").strip()
+    except EOFError:
+        answer = ""
+    if answer != HOLIDAY_APPROVAL_PHRASE:
+        print("Holiday closures NOT approved.")
+        return
+    market.approve_holidays(answer)
+    log("holiday closures approved by typed phrase")
+    print("Holiday closures approved for this window.")
+
+
+def request_activation(market, *, ask=input, interactive=None, now=None):
     """Owner-only gate. Anything except the exact typed phrase leaves the feed off."""
     from src.live_contracts import is_scheduled_trading_minute
     print("\n--- ProjectX PRACTICE data: read-only authorization ---")
@@ -157,7 +183,9 @@ def request_activation(market, *, ask=input, interactive=None):
     except ImportError:
         print("NOT READY: run  .venv\\Scripts\\python.exe -m pip install -r requirements-live-projectx.txt")
         return False
-    if not is_scheduled_trading_minute(datetime.now().astimezone()):
+    now = now or datetime.now().astimezone()
+    if (not is_scheduled_trading_minute(now)
+            or any(start <= now < end for _, start, end in holiday_intervals())):
         print("MARKET CLOSED: MNQ is not trading now, so the freshness checks cannot pass.")
     if interactive is None:
         interactive = sys.stdin is not None and sys.stdin.isatty()
@@ -172,6 +200,7 @@ def request_activation(market, *, ask=input, interactive=None):
     if answer != ACTIVATION_PHRASE:
         print("NOT ACTIVATED. ProjectX was not contacted.")
         return False
+    offer_holiday_closures(market, ask, now)
     try:
         market.activate(answer)
     except MarketDataUnavailable as exc:
