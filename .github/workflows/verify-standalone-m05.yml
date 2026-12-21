@@ -1,0 +1,30 @@
+name: Verify standalone M05
+on:
+  push:
+    branches: [feat/modular-m05-standalone]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.11'
+      - run: PYTHONPATH=. python standalone/m05/test_monitor.py
+      - run: pip install playwright
+      - run: python -m playwright install --with-deps chromium
+      - run: |
+          python standalone/m05/app.py > m05-server.log 2>&1 &
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8055/ >/dev/null && break; sleep 1; done
+          python standalone/m05/browser_test.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: m05-browser-evidence
+          path: |
+            m05-browser.png
+            m05-server.log

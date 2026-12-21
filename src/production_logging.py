@@ -4,16 +4,32 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import json
 import logging
+import re
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
-SENSITIVE_MARKERS = ("password", "api_key", "apikey", "token", "secret", "authorization")
+SENSITIVE_MARKERS = (
+    "password", "passwd", "apikey", "token", "secret", "authorization",
+    "accountid", "chatid", "userid", "username", "email", "cookie",
+    "sessionid", "privatekey", "credential",
+)
+TELEGRAM_URL = re.compile(r"(?i)(https?://api\.telegram\.org/bot)[^/\s]+")
+BEARER_VALUE = re.compile(r"(?i)\bBearer\s+[^\s,;]+")
+SENSITIVE_ASSIGNMENT = re.compile(
+    r"(?i)(\b(?:api[_-]?key|password|passwd|access[_-]?token|refresh[_-]?token|"
+    r"account[_-]?id|chat[_-]?id|session[_-]?id|username|cookie)\b\s*[:=]\s*)[^\s,;]+"
+)
+
+
+def _sensitive_key(key: Any) -> bool:
+    normalized = re.sub(r"[^a-z0-9]", "", str(key).lower())
+    return any(marker in normalized for marker in SENSITIVE_MARKERS)
 
 
 def _redact(value: Any, sensitive_values: tuple[str, ...]) -> Any:
     if isinstance(value, Mapping):
         return {
-            str(key): "[REDACTED]" if any(marker in str(key).lower() for marker in SENSITIVE_MARKERS)
+            str(key): "[REDACTED]" if _sensitive_key(key)
             else _redact(item, sensitive_values)
             for key, item in value.items()
         }
@@ -23,7 +39,12 @@ def _redact(value: Any, sensitive_values: tuple[str, ...]) -> Any:
     for secret in sensitive_values:
         if secret:
             text = text.replace(secret, "[REDACTED]")
-    return text if isinstance(value, str) else value
+    if isinstance(value, str):
+        text = TELEGRAM_URL.sub(r"\1[REDACTED]", text)
+        text = BEARER_VALUE.sub("Bearer [REDACTED]", text)
+        text = SENSITIVE_ASSIGNMENT.sub(r"\1[REDACTED]", text)
+        return text
+    return "[REDACTED]" if text != str(value) else value
 
 
 class JsonLineFormatter(logging.Formatter):
@@ -41,7 +62,7 @@ class JsonLineFormatter(logging.Formatter):
             "details": getattr(record, "details", {}),
         }
         if record.exc_info:
-            payload["exception"] = self.formatException(record.exc_info)
+            payload["exception"] = record.exc_info[0].__name__ if record.exc_info[0] else "Exception"
         return json.dumps(_redact(payload, self.sensitive_values), sort_keys=True)
 
 

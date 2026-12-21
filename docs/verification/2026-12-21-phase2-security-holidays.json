@@ -1,0 +1,34 @@
+{
+  "phase": "Phase 2 - security regression fixes and holiday closures",
+  "branch": "phase2/shared-market-data-20261220",
+  "commit_tested": "ff9422a",
+  "app_version": "0.2.2-phase2",
+  "date": "2026-12-21",
+  "hosted_ci": {
+    "a06_security_run": 50840376868,
+    "phase2_run": 50840367602,
+    "conclusion": "success"
+  },
+  "earlier_failed_run": {
+    "run": 50839683851,
+    "cause": "new test needed websocket-client, absent in CI; test now stubs it"
+  },
+  "local_windows": {
+    "security_regression": "103 passed",
+    "TEST-PHASE2.bat": "PASS: 34 unittest + 109 pytest (run with CRLF line endings restored)",
+    "engine_suites_as_in_ci": "195 passed",
+    "m05_monitor": "2 passed",
+    "browser_check": "7/7 tabs passed (on the same code before commit)"
+  },
+  "holiday_rehearsal": "offline, real ConnectionManager with fake provider: Dec 28 and Jan 4 pass after approval; refused without approval, for another contract, with minutes missing beside a closure, or with an unrelated gap",
+  "not_verified": [
+    "Real ProjectX data",
+    "Holiday times on CME's own page (fetch timed out; Chrome not connected)"
+  ],
+  "safety": {
+    "orders_enabled": false,
+    "provider_activated": false,
+    "merged": false,
+    "parent_branch_modified": false
+  }
+}

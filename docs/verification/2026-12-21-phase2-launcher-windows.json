@@ -1,0 +1,39 @@
+{
+  "phase": "Phase 2 - launcher reliability, port ownership and practice-data preparation (Windows)",
+  "branch": "phase2/shared-market-data-20261220",
+  "commit_tested": "f3ec14e",
+  "app_version": "0.2.1-phase2",
+  "date": "2026-12-21",
+  "environment": {"windows": "Microsoft Windows 11 Pro 10.0.26300", "python": "3.12.10"},
+  "launcher_checks": {
+    "older_instance_on_8870": "PASS: commit 96d5ace server left running; START-PHASE2.bat reported it and used 8871, serving 0.2.1-phase2 f3ec14e1",
+    "stays_running": "PASS: visible window, same instance after 36 s; M01/M02/M04 synthetic, M05-M07 HTTP 200",
+    "window_close": "PASS: server stopped, port released, launcher.log recorded 'console window closed'",
+    "relaunch_same_port": "PASS: new instance on 8870 about 6 s after closing the window",
+    "stale_page": "PASS: open page showed 'server has stopped', then 'was restarted ... Reload this page'",
+    "browser_opens": "PASS: Chrome requested /, /modules/M01/ and /api/health from the instance the launcher started (run on port 8876)",
+    "header": "trade-alerts-unified · data: synthetic · orders disabled | v0.2.1-phase2 · commit f3ec14e1 · port 8870"
+  },
+  "practice_launcher_without_phrase": "PASS: provider_activated=false, M01 HTTP 503 prepared_not_activated, 0 non-loopback connections",
+  "tests": {
+    "TEST-PHASE2.bat": "PASS: 25 + 81 passed",
+    "engine_suites_as_in_ci": "167 passed",
+    "m05_monitor": "2 passed",
+    "browser_check": "7/7 tabs passed, build verified",
+    "hosted_phase2_ci": "success on f3ec14e (run 50747831487)"
+  },
+  "defects_fixed": [
+    "Two servers could share one port on Windows; the port is now owned exclusively",
+    "Launchers opened the browser before the new server was running, so an older instance could be shown",
+    "Rejected POSTs were closed with the body unread; Windows dropped 14 of 3000 responses, now 0 of 3000",
+    "Practice feed handled about 4 events/s; now drains the queue",
+    "Practice feed: scheduled halts and weekends marked the feed degraded, so M02/M04 were never fresh",
+    "Practice feed: 3-day warmup lacked the previous session on Mondays and 4h SNR; now 7 days"
+  ],
+  "not_verified": [
+    "Real ProjectX data: practice-feed fixes were tested only with the real connection manager and a fake provider",
+    "Cause of the early exit seen once before these changes; not reproduced, and future stops are logged"
+  ],
+  "known_unrelated_failure": "A06 synthetic security regression: workflow-policy tests fail, as they do on the base branch",
+  "safety": {"orders_enabled": false, "provider_activated": false, "env_read": false, "merged": false}
+}

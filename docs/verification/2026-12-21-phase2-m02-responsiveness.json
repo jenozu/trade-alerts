@@ -1,0 +1,60 @@
+{
+  "date": "2026-12-21",
+  "pr": 69,
+  "code_commit": "7b04d3e",
+  "version": "0.2.3-phase2",
+  "owner_test_of_0.2.2": {
+    "commit": "52b4a659",
+    "checked_at_utc": "2026-12-21T17:22:11Z",
+    "passed": true,
+    "source": "projectx-practice",
+    "completed_minutes": 6900,
+    "checks": [
+      "feed",
+      "safety",
+      "M01",
+      "M02",
+      "M04"
+    ],
+    "limits": "availability and freshness only; no price accuracy check; M02 session levels not required"
+  },
+  "real_data_timings_before_fix_seconds": {
+    "single_m02": "2.9-3.4",
+    "three_concurrent": "4.0-8.8",
+    "six_concurrent": "4.1-17.7"
+  },
+  "offline_6900_bars_seconds": {
+    "m02_before": 2.1,
+    "m02_after": 0.65,
+    "view_under_lock_before": 0.95,
+    "view_under_lock_after": 0.12
+  },
+  "real_data_after_fix": "not measured",
+  "local": {
+    "security_regression": "175 passed, 1 skipped",
+    "test_phase2_bat": "47 unittest OK, 109 pytest passed",
+    "m05_monitor": "2 OK",
+    "without_websocket": "34 passed",
+    "full_repository": "stopped before any result; not counted"
+  },
+  "github_actions_at_2026-12-21T18:00Z": {
+    "phase2_shared_market_data": {
+      "run": 50861550160,
+      "result": "success"
+    },
+    "a06_security_regression": {
+      "run": 50861560794,
+      "result": "success"
+    },
+    "verify_signed_live_first_snr_full_regression": {
+      "run": 50861560832,
+      "result": "PENDING"
+    },
+    "verify_barchart_repairs_full_regression_dispatched": {
+      "run": 50861547606,
+      "result": "PENDING",
+      "timeout_minutes": 15
+    }
+  },
+  "formal_acceptance": "withheld until both full-regression results are reviewed and M02 is confirmed on real data"
+}

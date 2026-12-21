@@ -63,7 +63,9 @@ def frozen(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
-    for key, value in (("user.email", "test@example.test"), ("user.name", "Fixture")):
+    # A synthetic producer lock describes exact bytes, not Git's text conversion.
+    for key, value in (("user.email", "test@example.test"), ("user.name", "Fixture"),
+                       ("core.autocrlf", "false")):
         subprocess.run(["git", "-C", str(repo), "config", key, value], check=True)
     (repo / "src").mkdir()
     (repo / "src/feature.py").write_text("# frozen producer\n")

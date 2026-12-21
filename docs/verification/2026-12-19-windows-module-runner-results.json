@@ -1,0 +1,30 @@
+{
+  "M01": {
+    "status": "PASS",
+    "sha": "09765970370a9f1142deda5a44ab9b113edc19b1"
+  },
+  "M02": {
+    "status": "PASS",
+    "sha": "09765970370a9f1142deda5a44ab9b113edc19b1"
+  },
+  "M03": {
+    "status": "PASS",
+    "sha": "09765970370a9f1142deda5a44ab9b113edc19b1"
+  },
+  "M04": {
+    "status": "PASS",
+    "sha": "09765970370a9f1142deda5a44ab9b113edc19b1"
+  },
+  "M05": {
+    "status": "PASS",
+    "sha": "d9542c674ca8558f54ea7ebaac290185e5a7e7cf"
+  },
+  "M06": {
+    "status": "PASS",
+    "sha": "00502a63f756e9d9db7e29b2969dc310c8c07d2b"
+  },
+  "M07": {
+    "status": "PASS",
+    "sha": "00502a63f756e9d9db7e29b2969dc310c8c07d2b"
+  }
+}

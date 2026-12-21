@@ -1,0 +1,16 @@
+from playwright.sync_api import sync_playwright,expect
+with sync_playwright() as p:
+ browser=p.chromium.launch()
+ page=browser.new_page()
+ page.goto('http://127.0.0.1:8055')
+ expect(page.locator('#state')).to_have_text('ARMED',timeout=15000)
+ expect(page.locator('#snr p')).to_have_count(6)
+ page.locator('#play').click()
+ expect(page.locator('#state')).to_contain_text('STRUCTURE_CONFIRMED',timeout=20000)
+ page.locator('#scenario').select_option('invalidated')
+ expect(page.locator('#state')).to_have_text('ARMED')
+ page.locator('#play').click()
+ expect(page.locator('#state')).to_have_text('INVALIDATED',timeout=20000)
+ page.screenshot(path='m05-browser.png')
+ browser.close()
+ print('Browser playback, SNR display, reset and invalidation passed')

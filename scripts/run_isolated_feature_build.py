@@ -150,7 +150,7 @@ def build_features(*, source_root, output_dir, year, completed_through,
     code = [*(repository / 'src').glob('*.py'), repository / 'run_pipeline.py',
             *[repository / 'scripts' / name for name in
               ('run_isolated_feature_build.py', 'run_isolated_rollover_check.py', 'run_isolated_cache_replay.py')]]
-    files.update({f'code:{p.relative_to(repository)}': p for p in sorted(code)})
+    files.update({f'code:{p.relative_to(repository).as_posix()}': p for p in sorted(code)})
     settings = {'execution': {'mode': 'feature_only_full_input', 'evaluation_year': year,
         'warmup': 'all_available_same_contract_history; eligibility_not_certified',
         'timing': 'historical_bar_open_plus_one_minute_v1',

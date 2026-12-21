@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -51,8 +52,36 @@ def sha256_file(path: Path) -> str:
 
 
 def looks_sensitive(path: Path) -> bool:
-    name = path.name.lower()
+    name = path.as_posix().lower()
     return any(fragment in name for fragment in DENY_NAME_FRAGMENTS)
+
+
+SENSITIVE_FIELD = re.compile(
+    r"(?i)(?:^|[\s{,;])['\"]?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|"
+    r"bot[_-]?token|password|passwd|secret|authorization|private[_-]?key|"
+    r"account[_-]?id|chat[_-]?id|session[_-]?id|cookie|username)['\"]?\s*[:=]\s*"
+    r"(?!['\"]?(?:null|none|false)\b|['\"]{2}(?:\s|[,}]|$))\S"
+)
+SENSITIVE_CSV_FIELD = re.compile(
+    r"(?i)(?:^|,)\s*['\"]?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|"
+    r"bot[_-]?token|password|passwd|secret|authorization|private[_-]?key|"
+    r"account[_-]?id|chat[_-]?id|session[_-]?id|cookie|username)['\"]?\s*(?:,|$)"
+)
+PRIVATE_KEY_HEADER = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")
+KNOWN_TOKEN = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/-]{12,}|\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b|https?://api\.telegram\.org/bot[^/\s]+")
+
+
+def content_rejection(path: Path) -> str | None:
+    """Conservative local screening; not a substitute for owner/license review."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (UnicodeDecodeError, OSError):
+        return "unreadable_text"
+    if PRIVATE_KEY_HEADER.search(text) or KNOWN_TOKEN.search(text) or SENSITIVE_FIELD.search(text):
+        return "sensitive_content"
+    if path.suffix.lower() == ".csv" and SENSITIVE_CSV_FIELD.search(text.splitlines()[0] if text else ""):
+        return "sensitive_content"
+    return None
 
 
 def collect_files(source: Path, max_bytes: int) -> tuple[list[Path], list[dict[str, object]]]:
@@ -63,12 +92,16 @@ def collect_files(source: Path, max_bytes: int) -> tuple[list[Path], list[dict[s
         rel = path.relative_to(source)
         reason: str | None = None
 
-        if path.suffix.lower() not in ALLOWED_SUFFIXES:
+        if path.is_symlink():
+            reason = "symlink"
+        elif path.suffix.lower() not in ALLOWED_SUFFIXES:
             reason = "unsupported_suffix"
-        elif looks_sensitive(path):
+        elif looks_sensitive(rel):
             reason = "sensitive_filename"
         elif path.stat().st_size > max_bytes:
             reason = "over_size_limit"
+        else:
+            reason = content_rejection(path)
 
         if reason:
             skipped.append(
@@ -93,7 +126,7 @@ def archive_experiment(
     input_lock: Path | None = None,
 ) -> dict[str, object]:
     experiment = experiment.strip().upper()
-    if not experiment.startswith("EXP-"):
+    if not re.fullmatch(r"EXP-\d{3}", experiment):
         raise ValueError("experiment must look like EXP-003")
     if not source.is_dir():
         raise FileNotFoundError(f"source directory does not exist: {source}")

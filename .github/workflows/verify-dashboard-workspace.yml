@@ -1,0 +1,111 @@
+name: Verify Dashboard Feature Integration
+on:
+  pull_request:
+    paths:
+      - 'src/dashboard_workspace.py'
+      - 'src/dashboard_projections.py'
+      - 'src/dashboard_practice.py'
+      - 'tests/test_dashboard_practice.py'
+      - 'src/live_first_app.py'
+      - 'dashboard/**'
+      - 'tests/test_dashboard_workspace.py'
+      - 'scripts/check_dashboard_workspace_browser.py'
+      - 'scripts/check_dashboard_practice_browser.py'
+      - '.github/workflows/verify-dashboard-workspace.yml'
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 35
+    env:
+      PYTHONPATH: ${{ github.workspace }}:${{ github.workspace }}/src
+      GIT_AUTHOR_NAME: CI Fixture
+      GIT_AUTHOR_EMAIL: ci-fixture@example.invalid
+      GIT_COMMITTER_NAME: CI Fixture
+      GIT_COMMITTER_EMAIL: ci-fixture@example.invalid
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - run: python -m pip install -r requirements.txt -r requirements-live-integration.txt playwright==1.51.0
+      - name: Focused API and cross-component verification
+        run: python -m pytest -q tests/test_dashboard_workspace.py tests/test_dashboard_practice.py tests/test_session_storage.py tests/test_trading_journal.py tests/test_performance_analytics.py tests/test_market_replay.py tests/test_trading_coach.py tests/test_coach_replay.py --junitxml=dashboard-focused.xml
+      - name: Full Python regression
+        run: python -m pytest -q --junitxml=dashboard-full.xml
+      - run: python -m dashboard.export_fixtures
+      - name: TypeScript, production build and existing browser tests
+        working-directory: dashboard
+        run: npm install && npm run build && npx playwright install --with-deps chromium && npm test
+      - run: python -m playwright install chromium
+      - name: Real backend browser and restart
+        shell: bash
+        run: |
+          mkdir -p dashboard-feature-screenshots
+          start_server() {
+            python -m src.live_first_app --mode synthetic --workspace-directory "$RUNNER_TEMP/dashboard-feature-demo" --workspace-demo > dashboard-feature-server.log 2>&1 &
+            PID=$!
+            for n in $(seq 1 90); do curl -fsS http://127.0.0.1:8765/api/health && return; sleep 1; done
+            return 1
+          }
+          trap 'kill "$PID" 2>/dev/null || true' EXIT
+          start_server
+          python scripts/check_dashboard_workspace_browser.py
+          kill "$PID"
+          wait "$PID" || true
+          start_server
+          python scripts/check_dashboard_workspace_browser.py --restart
+          kill "$PID"
+          wait "$PID" || true
+          start_practice() {
+            python -m src.live_first_app --practice-only --port 8766 --workspace-directory "$RUNNER_TEMP/dashboard-practice-demo" > dashboard-practice-server.log 2>&1 &
+            PID=$!
+            for n in $(seq 1 60); do curl -fsS http://127.0.0.1:8766/api/practice/sessions && return; sleep 1; done
+            return 1
+          }
+          start_practice
+          python scripts/check_dashboard_practice_browser.py
+          kill "$PID"
+          wait "$PID" || true
+          start_practice
+          python scripts/check_dashboard_practice_browser.py --restart
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: dashboard-feature-integration-evidence
+          path: |
+            dashboard-feature-screenshots/
+            dashboard-focused.xml
+            dashboard-full.xml
+            dashboard-feature-server.log
+            dashboard-practice-server.log
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    env:
+      PYTHONPATH: ${{ github.workspace }};${{ github.workspace }}/src
+      GIT_AUTHOR_NAME: CI Fixture
+      GIT_AUTHOR_EMAIL: ci-fixture@example.invalid
+      GIT_COMMITTER_NAME: CI Fixture
+      GIT_COMMITTER_EMAIL: ci-fixture@example.invalid
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - run: python -m pip install -r requirements.txt -r requirements-live-integration.txt
+      - run: python -m pytest -q tests/test_dashboard_workspace.py tests/test_dashboard_practice.py tests/test_session_storage.py tests/test_trading_journal.py tests/test_market_replay.py
+      - run: python -m dashboard.export_fixtures
+      - run: npm install && npm run build
+        working-directory: dashboard

@@ -8,7 +8,7 @@ import re
 from pathlib import Path
 
 EXPERIMENT_RE = re.compile(r"^(?:EXP[-_ ]?)?(\d{1,3})$", re.IGNORECASE)
-REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
+REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 
 
 def normalize_experiment(value: object) -> str:
@@ -32,7 +32,7 @@ def load_request(path: Path) -> dict:
     request_id = str(data.get("request_id") or "").strip()
     if not REQUEST_ID_RE.fullmatch(request_id):
         raise ValueError(
-            "request_id must contain only letters, numbers, dot, underscore, or hyphen"
+            "request_id must start with a letter or number; remaining characters may be letters, numbers, dot, underscore, or hyphen"
         )
     return {
         "action": "run",
@@ -51,7 +51,7 @@ def main() -> None:
 
     request = load_request(args.request_file)
 
-    print(json.dumps(request, indent=2))
+    print(json.dumps({key: request[key] for key in ("action", "experiment", "request_id")}, indent=2))
     if args.github_output:
         with args.github_output.open("a", encoding="utf-8") as fh:
             fh.write(f"experiment={request['experiment']}\n")
