@@ -76,5 +76,14 @@
     "focused_tests": "82 passed, 10 subtests",
     "browser_checks": "standalone, unified tabs and unified walkthrough passed",
     "full_regression_on_merged_tree": "not run"
+  },
+  "final_full_regression": {
+    "commit": "10285736b59bf778a5166b8510feb4878f347b61",
+    "runs": [
+      50883904741,
+      50883904746
+    ],
+    "result": "success",
+    "merged_tree": "not run"
   }
 }
