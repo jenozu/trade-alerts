@@ -5,21 +5,32 @@
   "commit_tested": "036b89a9acb24b5d7a1e50bd9bcbe6e02fb43e03",
   "implementation_commit": "f405b6917e6bb6de5a29fd38666a5fc2e7d2fb0a",
   "date": "2026-12-21",
-  "environment": {"windows": "Microsoft Windows 11 Pro 10.0.26300", "python": "3.12.10"},
-  "overall": "PARTIAL - all behaviour checks passed; the literal port-8870 runs of steps 4 and 6 are blocked by an older server already running",
-  "blocker": "A pre-Phase-2 unified server (python -m unified.server --port 8870 --demo, started 2026-12-20 12:10) was already running. It holds port 8870 and the default journal writer lock. The verifier did not start it, so it was left running.",
+  "environment": {
+    "windows": "Microsoft Windows 11 Pro 10.0.26300",
+    "python": "3.12.10"
+  },
+  "overall": "PASS - all steps passed on the specified ports after the owner approved stopping an older server; see step 6 for one unexplained early exit",
   "steps": {
-    "1_branch": {"result": "PASS", "output": "HEAD 036b89a; log includes f405b69"},
-    "2_setup": {"result": "PASS", "output": "PASS: Setup ready. Run START-UNIFIED.bat"},
-    "3_tests": {"result": "PASS", "output": "Ran 15 tests OK; 81 passed; PASS: Phase 2 shared market data, seven-module regression and safety gates"},
+    "1_branch": {
+      "result": "PASS",
+      "output": "HEAD 036b89a; log includes f405b69"
+    },
+    "2_setup": {
+      "result": "PASS",
+      "output": "PASS: Setup ready. Run START-UNIFIED.bat"
+    },
+    "3_tests": {
+      "result": "PASS",
+      "output": "Ran 15 tests OK; 81 passed; PASS: Phase 2 shared market data, seven-module regression and safety gates"
+    },
     "4_synthetic_app": {
-      "result": "PASS_WITH_SUBSTITUTION",
-      "literal_command": "BLOCKED: exit 1, RecordingError: another recorder owns this directory",
-      "substitution": "port 8872 and an isolated --data-dir; browser_check run from a copy with only port 8870 replaced by 8873",
+      "result": "PASS",
+      "note": "exact command on port 8870 with the default journal; this server was stopped before browser_check, which starts its own server on 8870",
       "health": "mode=synthetic, orders_enabled=false, provider_activated=false, M01-M07 listed",
       "calculate": "M01, M02, M04 market_data.source=synthetic; M03 returned a result without market_data",
       "pages": "M05/snapshot?n=3, M06/, M07/ all 200",
-      "browser_check": "M01-M07 tab and interaction passed (7/7), exit 0"
+      "browser_check": "python -m unified.browser_check: M01-M07 tab and interaction passed (7/7), exit 0",
+      "earlier_run": "same checks also passed on ports 8872/8873 while 8870 was occupied"
     },
     "5_practice_prepared": {
       "result": "PASS",
@@ -28,15 +39,23 @@
       "calculate": "M01 HTTP 503, reason prepared_not_activated"
     },
     "6_launcher": {
-      "result": "PASS_WITH_SUBSTITUTION",
-      "literal_command": "NOT RUN: it would open the older server's page on 8870 and then fail on the journal lock",
-      "substitution": "copy of START-PHASE2.bat with only the port (8874), data directory and repo path changed",
-      "output": "Chrome connected to 127.0.0.1:8874; header (read in headless Chromium): trade-alerts-unified · data: synthetic · orders disabled"
+      "result": "PASS",
+      "note": "unmodified START-PHASE2.bat on port 8870; run by script, not a physical double-click",
+      "output": "Chrome connected to 127.0.0.1:8870; header (read in headless Chromium): trade-alerts-unified · data: synthetic · orders disabled; still running after 30s, then stopped",
+      "early_exit": "In the first run (visible window) Chrome connected, but the launcher and server exited within about 10s with no error text. Cause not established; closing the console window would look the same. The second run (hidden window) stayed up for the full 30s, and Windows logged no application crash.",
+      "earlier_run": "a copy with only port, data directory and repo path changed also passed on 8874"
     }
   },
   "fixes_made": [],
   "observations_not_fixed": [
     "On Windows two unified servers can both start on one port: a second server on 8872 reported it was up while the first kept answering. http.server sets allow_reuse_address=1. A stale server can therefore silently answer for a new one, including during unified.browser_check, which uses its own data directory and so is not stopped by the journal lock and creates a journal entry."
   ],
-  "safety": {"orders_enabled": false, "provider_activated": false, "activate_called": false, "env_read": false, "merged": false}
+  "safety": {
+    "orders_enabled": false,
+    "provider_activated": false,
+    "activate_called": false,
+    "env_read": false,
+    "merged": false
+  },
+  "resolved_blocker": "A pre-Phase-2 unified server (python -m unified.server --port 8870 --demo, started 2026-12-20 12:10) was already running. It holds port 8870 and the default journal writer lock. The verifier did not start it, so it was left running. The owner later approved stopping it, and steps 4 and 6 were re-run on port 8870."
 }
