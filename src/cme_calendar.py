@@ -17,7 +17,9 @@ permission). This module:
 
 Production activation requires separate owner approval, exact contract binding
 and schedule revalidation (Christmas/New Year are future schedules). The
-runtime aggregation path does not consult this module.
+runtime aggregation path does not consult this module. The unified practice
+source (unified.market_data) asks ReviewedCalendar for live-scope closures,
+which exist only after the owner's typed approval at launch.
 """
 from __future__ import annotations
 

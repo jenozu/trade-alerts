@@ -8,6 +8,7 @@ import json
 import math
 import re
 import time
+from threading import RLock
 from urllib.parse import urlencode
 
 from src.live_contracts import (validate_instrument, validate_candle, validate_candle_series, validate_feed,
@@ -448,6 +449,7 @@ class CandleStore:
         self.known_closed_gaps = set(known_closed_gaps)
         self.max_bars = max_bars
         self.bars = {}
+        self._validated = {}  # open time -> validated copy of self.bars[t]
         self.trades = {}
         self.preview_start = None
         self.last_trade = self.last_quote = self.last_event = None
@@ -647,11 +649,23 @@ class CandleStore:
             self.bars.setdefault(t, c)
 
     def completed(self, as_of):
-        return [validate_candle(self.bars[t], self.instrument, iso(as_of))
-                for t in sorted(self.bars) if stamp(self.bars[t]["received_at_utc"]) <= as_of]
+        """Detached validated copies. A bar is validated in full when first read
+        and again if the stored record changes; revalidating seven days of
+        unchanged bars on every read made each module request take seconds."""
+        out = []
+        for t in sorted(self.bars):
+            bar = self.bars[t]
+            if stamp(bar["received_at_utc"]) > as_of:
+                continue
+            known = self._validated.get(t)
+            if known != bar:
+                known = self._validated[t] = validate_candle(bar, self.instrument, iso(as_of))
+            out.append(dict(known, instrument=dict(known["instrument"])))
+        return out
 
-    def health(self, as_of, *, connection, max_receipt_age, max_completed_age, minimum_bars):
-        bars = self.completed(as_of)
+    def health(self, as_of, *, connection, max_receipt_age, max_completed_age, minimum_bars,
+               bars=None):
+        bars = self.completed(as_of) if bars is None else bars
         gaps = validate_candle_series(bars, self.instrument, "1m", iso(as_of))
         gaps = [g for g in gaps if g not in self.known_closed_gaps]
         receipt = self.last_event if self.last_event and self.last_event <= as_of else None
@@ -725,6 +739,9 @@ class ConnectionManager:
         self.failures = self.generation = self.replacements = 0
         self.session_token = None
         self.closed = False
+        # Guards the candle store between the feed thread and readers. Held only
+        # to change or copy it, never across a network call.
+        self.lock = RLock()
 
     def _close_hub(self):
         if self.hub:
@@ -735,7 +752,8 @@ class ConnectionManager:
         self.hub = None
         self.session_token = None
         if self.store:
-            self.store.clear_stream()
+            with self.lock:
+                self.store.clear_stream()
 
     def close(self):
         self._close_hub()
@@ -772,7 +790,8 @@ class ConnectionManager:
             start = min(end - timedelta(minutes=5), max(self.store.bars) - MINUTE)
         rows = self.rest.retrieve_bars(contract_id=self.store.instrument["contract_id"],
                                        start_time=start, end_time=end)
-        self.store.reconcile(rows, start=start, end=end, received=self.clock())
+        with self.lock:
+            self.store.reconcile(rows, start=start, end=end, received=self.clock())
         if seed_end is not None:
             self._seed(seed_end)
         self.next_reconcile = self.mono() + 15
@@ -800,8 +819,9 @@ class ConnectionManager:
         instrument = active_instrument(self.rest.search_contracts(search_text="MNQ"))
         if self.store is None or self.store.instrument["contract_id"] != instrument["contract_id"]:
             self._close_hub()
-            self.store = CandleStore(instrument, known_closed_gaps=self.known_closed_gaps)
-            self.generation += 1
+            with self.lock:
+                self.store = CandleStore(instrument, known_closed_gaps=self.known_closed_gaps)
+                self.generation += 1
         self.next_discover = self.mono() + 300
 
     def _connect(self):
@@ -833,7 +853,8 @@ class ConnectionManager:
                     self._history()
                 event = self.hub.poll()
                 if event:
-                    self.store.ingest(*event)
+                    with self.lock:
+                        self.store.ingest(*event)
                     if self.store.last_trade:
                         self.failures = self.replacements = 0
                         self.reason = "streaming"
@@ -865,16 +886,19 @@ class ConnectionManager:
 
     def view(self):
         """Detached read-only consumer bundle; gate engine on freshness == fresh."""
-        if not self.store:
-            return None
-        as_of = self.clock()
-        feed = self.store.health(as_of, connection=self.connection, max_receipt_age=self.receipt_age,
-                                 max_completed_age=self.completed_age, minimum_bars=self.minimum_bars)
-        return dict(generation=self.generation, as_of_utc=iso(as_of),
-                    instrument=dict(self.store.instrument), feed=feed,
-                    completed=self.store.completed(as_of),
-                    provisional=self.store.provisional(as_of),
-                    snr_seed=self.store.snr_seed)
+        with self.lock:
+            if not self.store:
+                return None
+            as_of = self.clock()
+            bars = self.store.completed(as_of)
+            feed = self.store.health(as_of, connection=self.connection,
+                                     max_receipt_age=self.receipt_age,
+                                     max_completed_age=self.completed_age,
+                                     minimum_bars=self.minimum_bars, bars=bars)
+            return dict(generation=self.generation, as_of_utc=iso(as_of),
+                        instrument=dict(self.store.instrument), feed=feed, completed=bars,
+                        provisional=self.store.provisional(as_of),
+                        snr_seed=self.store.snr_seed)
 
     def diagnostics(self):
         # No prices, market data payloads, IDs, user identity, tokens, URLs or errors.

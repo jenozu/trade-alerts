@@ -1,0 +1,26 @@
+{
+  "phase": "Phase 2 - shared read-only market data (M01/M02/M04)",
+  "repository": "jenozu/trade-alerts",
+  "branch": "phase2/shared-market-data-20261220",
+  "baseline_branch": "integration/m01-m07-unified-20261219",
+  "baseline_commit": "77a6355bc90377e1cd1aa6d49bc8a262c6c5907b",
+  "implementation_commit": "f405b6917e6bb6de5a29fd38666a5fc2e7d2fb0a",
+  "hosted_ci": {"run_id": 50723576111, "job_id": 156521152531, "conclusion": "success",
+    "url": "https://github.com/jenozu/trade-alerts/actions/runs/50723576111"},
+  "local_linux_results": {
+    "phase2_market_data": "9 passed",
+    "unified_integration": "6 passed",
+    "engine_and_projectx_adapter_parity": "176 passed (with phase2 tests)",
+    "m05_monitor": "OK",
+    "browser_tabs": "7/7 passed",
+    "launcher_smoke": "synthetic: M01-M07 respond; practice-prepared: 503 prepared_not_activated"
+  },
+  "defects_found_and_fixed": [
+    "ProjectX practice path failed under the launcher (ModuleNotFoundError: data_clock) because src/ is only on pytest's pythonpath; fixed in unified/market_data.py and covered by a subprocess regression test"
+  ],
+  "pre_existing_not_in_scope": [
+    "tests/test_b03_combined_http.py, test_dashboard_practice.py, test_dashboard_workspace.py fail collection on baseline (fastapi not in requirements.txt)"
+  ],
+  "safety": {"orders_enabled": false, "provider_activated": false, "production": false, "main_merge": false},
+  "windows_execution": "not performed by agent; owner to run TEST-PHASE2.bat and START-PHASE2.bat"
+}
