@@ -1,0 +1,3 @@
+# Project status
+
+NQ-MAE-01 complete with evidence limitations; persistence phase only. Sections 2–15 pending; Section 2 requires explicit owner authorization. Research branch research/nq-mae-methodology; prior checkpoint 351de9320489a32acd796148a67f61ec54695236. No PR, merge, application change, backtest or trading activation. Governance checklist discovery previously failed; reconcile before implementation. Public documentation is source of truth for non-sensitive findings, not raw evidence. Historical tool logs and screenshot/transcript pairing incomplete. Independent fresh-chat recovery not executed. Next: Section 2 only after owner says proceed. See evidence register for private dependencies and recovery test plan.
